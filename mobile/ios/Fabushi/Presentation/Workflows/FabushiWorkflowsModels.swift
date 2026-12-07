@@ -1020,18 +1020,16 @@ public struct FabushiWorkflowRunDTO: Codable, Sendable, Equatable, Identifiable 
         self.dryRun = (try? c.decodeIfPresent(Bool.self, forKey: .dryRun)) ?? false
         self.triggerSource = (try? c.decodeIfPresent(String.self, forKey: .triggerSource)) ?? "manual"
         self.llmTokensUsed = (try? c.decodeIfPresent(UInt64.self, forKey: .llmTokensUsed)) ?? 0
-        self.traces = (try? c.decodeIfPresent([FabushiWorkflowNodeTraceDTO].self, forKey: .traces)) ?? []
-        self.stepsExecuted = (try? c.decodeIfPresent(Int.self, forKey: .stepsExecuted)) ?? self.traces.count
+        let decodedTraces = (try? c.decodeIfPresent([FabushiWorkflowNodeTraceDTO].self, forKey: .traces)) ?? []
+        self.traces = decodedTraces
+        self.stepsExecuted = (try? c.decodeIfPresent(Int.self, forKey: .stepsExecuted)) ?? decodedTraces.count
         self.stepsSkipped = (try? c.decodeIfPresent(Int.self, forKey: .stepsSkipped)) ?? 0
         self.stepsReplayedFromCheckpoint = (try? c.decodeIfPresent(Int.self, forKey: .stepsReplayedFromCheckpoint)) ?? 0
-        self.startedAtMs = (try? c.decodeIfPresent(Int64.self, forKey: .startedAtMs)) ?? 0
-        self.finishedAtMs = try? c.decodeIfPresent(Int64.self, forKey: .finishedAtMs)
-        let computedDuration: UInt64 = {
-            if let fin = self.finishedAtMs, fin >= self.startedAtMs {
-                return UInt64(fin - self.startedAtMs)
-            }
-            return 0
-        }()
+        let started = (try? c.decodeIfPresent(Int64.self, forKey: .startedAtMs)) ?? 0
+        let finished = try? c.decodeIfPresent(Int64.self, forKey: .finishedAtMs)
+        self.startedAtMs = started
+        self.finishedAtMs = finished
+        let computedDuration: UInt64 = finished.flatMap { $0 >= started ? UInt64($0 - started) : nil } ?? 0
         self.durationMs = (try? c.decodeIfPresent(UInt64.self, forKey: .durationMs)) ?? computedDuration
         self.stepOutputs = (try? c.decodeIfPresent([String: FabushiJSONValue].self, forKey: .stepOutputs)) ?? [:]
         self.pendingTakeover = try? c.decodeIfPresent(FabushiTakeoverRequestDTO.self, forKey: .pendingTakeover)
@@ -1119,8 +1117,9 @@ public struct FabushiSchedulePreviewDTO: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.schedule = try? c.decodeIfPresent(FabushiWorkflowScheduleSpec.self, forKey: .schedule)
-        self.runs = (try? c.decodeIfPresent([FabushiSchedulePreviewPointDTO].self, forKey: .runs)) ?? []
-        self.count = (try? c.decodeIfPresent(Int.self, forKey: .count)) ?? self.runs.count
+        let decodedRuns = (try? c.decodeIfPresent([FabushiSchedulePreviewPointDTO].self, forKey: .runs)) ?? []
+        self.runs = decodedRuns
+        self.count = (try? c.decodeIfPresent(Int.self, forKey: .count)) ?? decodedRuns.count
         self.localFallback = (try? c.decodeIfPresent(Bool.self, forKey: .localFallback)) ?? false
     }
 }
@@ -1490,8 +1489,9 @@ public struct FabushiWorkflowListResponse: Codable, Sendable, Equatable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.workflows = (try? c.decodeIfPresent([FabushiWorkflowRecordDTO].self, forKey: .workflows)) ?? []
-        self.total = (try? c.decodeIfPresent(Int.self, forKey: .total)) ?? self.workflows.count
+        let decodedWorkflows = (try? c.decodeIfPresent([FabushiWorkflowRecordDTO].self, forKey: .workflows)) ?? []
+        self.workflows = decodedWorkflows
+        self.total = (try? c.decodeIfPresent(Int.self, forKey: .total)) ?? decodedWorkflows.count
         self.runtime = (try? c.decodeIfPresent(String.self, forKey: .runtime)) ?? "fabushi_internal"
     }
 }
@@ -1509,9 +1509,10 @@ public struct FabushiWorkflowRunsListResponse: Codable, Sendable, Equatable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedRuns = (try? c.decodeIfPresent([FabushiWorkflowRunDTO].self, forKey: .runs)) ?? []
         self.workflowId = (try? c.decodeIfPresent(String.self, forKey: .workflowId)) ?? ""
-        self.runs = (try? c.decodeIfPresent([FabushiWorkflowRunDTO].self, forKey: .runs)) ?? []
-        self.total = (try? c.decodeIfPresent(Int.self, forKey: .total)) ?? self.runs.count
+        self.runs = decodedRuns
+        self.total = (try? c.decodeIfPresent(Int.self, forKey: .total)) ?? decodedRuns.count
     }
 }
 
@@ -1533,8 +1534,9 @@ public struct FabushiCronListResponse: Codable, Sendable, Equatable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.jobs = (try? c.decodeIfPresent([FabushiCronJobDTO].self, forKey: .jobs)) ?? []
-        self.total = (try? c.decodeIfPresent(Int.self, forKey: .total)) ?? self.jobs.count
+        let decodedJobs = (try? c.decodeIfPresent([FabushiCronJobDTO].self, forKey: .jobs)) ?? []
+        self.jobs = decodedJobs
+        self.total = (try? c.decodeIfPresent(Int.self, forKey: .total)) ?? decodedJobs.count
     }
 }
 

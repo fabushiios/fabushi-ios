@@ -599,8 +599,9 @@ public struct FabushiMcpAuditListResponse: Codable, Sendable, Equatable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.entries = (try? c.decodeIfPresent([FabushiMcpToolAuditRecordDTO].self, forKey: .entries)) ?? []
-        self.total = (try? c.decodeIfPresent(Int.self, forKey: .total)) ?? self.entries.count
+        let decodedEntries = (try? c.decodeIfPresent([FabushiMcpToolAuditRecordDTO].self, forKey: .entries)) ?? []
+        self.entries = decodedEntries
+        self.total = (try? c.decodeIfPresent(Int.self, forKey: .total)) ?? decodedEntries.count
     }
 }
 
@@ -634,8 +635,9 @@ public struct FabushiMcpConnectorToolDTO: Codable, Sendable, Equatable, Identifi
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.name = try c.decode(String.self, forKey: .name)
-        self.upstreamName = (try? c.decodeIfPresent(String.self, forKey: .upstreamName)) ?? self.name
+        let decodedName = try c.decode(String.self, forKey: .name)
+        self.name = decodedName
+        self.upstreamName = (try? c.decodeIfPresent(String.self, forKey: .upstreamName)) ?? decodedName
         self.description = (try? c.decodeIfPresent(String.self, forKey: .description)) ?? ""
         self.inputSchema = (try? c.decodeIfPresent(FabushiJSONValue.self, forKey: .inputSchema))
             ?? (try? c.decodeIfPresent(FabushiJSONValue.self, forKey: .inputSchemaSnake))
@@ -724,9 +726,11 @@ public struct FabushiMcpConnectorDTO: Codable, Sendable, Equatable, Identifiable
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         let resolvedAppId = (try? c.decodeIfPresent(String.self, forKey: .appId)) ?? ""
+        let resolvedSlug = (try? c.decodeIfPresent(String.self, forKey: .slug)) ?? resolvedAppId
+        let decodedTools = (try? c.decodeIfPresent([FabushiMcpConnectorToolDTO].self, forKey: .tools)) ?? []
         self.appId = resolvedAppId
-        self.slug = (try? c.decodeIfPresent(String.self, forKey: .slug)) ?? resolvedAppId
-        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? self.slug
+        self.slug = resolvedSlug
+        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? resolvedSlug
         self.kind = (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? "connector"
         self.status = (try? c.decodeIfPresent(String.self, forKey: .status)) ?? "connected"
         self.healthState = (try? c.decodeIfPresent(String.self, forKey: .healthState)) ?? "healthy"
@@ -736,8 +740,8 @@ public struct FabushiMcpConnectorDTO: Codable, Sendable, Equatable, Identifiable
         self.accountLabel = try? c.decodeIfPresent(String.self, forKey: .accountLabel)
         self.transport = (try? c.decodeIfPresent(String.self, forKey: .transport)) ?? "http"
         self.remoteExecutable = (try? c.decodeIfPresent(Bool.self, forKey: .remoteExecutable)) ?? true
-        self.tools = (try? c.decodeIfPresent([FabushiMcpConnectorToolDTO].self, forKey: .tools)) ?? []
-        self.toolCount = (try? c.decodeIfPresent(Int.self, forKey: .toolCount)) ?? self.tools.count
+        self.tools = decodedTools
+        self.toolCount = (try? c.decodeIfPresent(Int.self, forKey: .toolCount)) ?? decodedTools.count
     }
 }
 
@@ -768,12 +772,13 @@ public struct FabushiMcpConnectorsInventoryResponse: Codable, Sendable, Equatabl
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.connectors = (try? c.decodeIfPresent([FabushiMcpConnectorDTO].self, forKey: .connectors)) ?? []
-        self.total = (try? c.decodeIfPresent(Int.self, forKey: .total)) ?? self.connectors.count
-        self.connectedRemoteCount = (try? c.decodeIfPresent(Int.self, forKey: .connectedRemoteCount))
-            ?? self.connectors.filter { $0.remoteExecutable && $0.status.lowercased() == "connected" }.count
-        self.exposedToolCount = (try? c.decodeIfPresent(Int.self, forKey: .exposedToolCount))
-            ?? self.connectors.reduce(0) { $0 + $1.toolCount }
+        let decodedConnectors = (try? c.decodeIfPresent([FabushiMcpConnectorDTO].self, forKey: .connectors)) ?? []
+        let defaultConnected = decodedConnectors.filter { $0.remoteExecutable && $0.status.lowercased() == "connected" }.count
+        let defaultTools = decodedConnectors.reduce(0) { $0 + $1.toolCount }
+        self.connectors = decodedConnectors
+        self.total = (try? c.decodeIfPresent(Int.self, forKey: .total)) ?? decodedConnectors.count
+        self.connectedRemoteCount = (try? c.decodeIfPresent(Int.self, forKey: .connectedRemoteCount)) ?? defaultConnected
+        self.exposedToolCount = (try? c.decodeIfPresent(Int.self, forKey: .exposedToolCount)) ?? defaultTools
     }
 }
 
