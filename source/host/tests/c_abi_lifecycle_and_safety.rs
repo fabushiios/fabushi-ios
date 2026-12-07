@@ -309,10 +309,14 @@ fn test_anti_stub_fail_closed_contracts_and_compat_exports() {
             assert!(!raw.contains("sample_chats"));
         }
 
-        // 2. Default server URL MUST be http://34.46.77.133:8080 (never localhost:8443)
+        // 2. Default server URL MUST be https://connect.ombhrum.com (never localhost:8443)
         let url_resp = call_dispatch(host, &json!({"id": "u-2", "method": "session.getServerUrl"}));
         assert_eq!(url_resp["ok"], true);
-        assert_eq!(url_resp["result"]["server_url"], "http://34.46.77.133:8080");
+        assert_eq!(url_resp["result"]["server_url"], "https://connect.ombhrum.com");
+        assert_eq!(
+            url_resp["result"]["default_server_url"],
+            "https://connect.ombhrum.com"
+        );
         assert!(!url_resp.to_string().contains("127.0.0.1:8443"));
 
         // 3. Fresh chats.list returns real empty array (ZERO fake sample chats!)

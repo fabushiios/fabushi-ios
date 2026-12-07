@@ -91,6 +91,17 @@ final class FabushiCallsAndTalkModeTests: XCTestCase, @unchecked Sendable {
                 params: FabushiEmptyParams()
             )
             XCTAssertNotNil(accepted.answer)
+            XCTAssertEqual(accepted.answerCallId, "9002")
+            let answerSdp = try XCTUnwrap(accepted.answerSdp)
+            XCTAssertTrue(answerSdp.contains("v=0"))
+
+            // Verify plain-string SDP fallback decoding stays supported as well
+            let legacyPlain = try JSONDecoder().decode(
+                FabushiCallEngineAcceptResult.self,
+                from: Data(#"{"answer":"v=0\r\ns=plain","outbound_frames":[],"emoji_fingerprint":"🔥🌊🌿✨"}"#.utf8)
+            )
+            XCTAssertEqual(legacyPlain.answerSdp, "v=0\r\ns=plain")
+            XCTAssertEqual(legacyPlain.emojiFingerprint, "🔥🌊🌿✨")
 
             // 3. Deterministic 4-emoji E2EE fingerprint from 32-byte SHA-256 hex
             let shaHex = String(repeating: "ab", count: 32)

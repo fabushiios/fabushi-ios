@@ -135,6 +135,22 @@ public protocol PlatformModulesProviding: AnyObject {
         coordinator: FabushiCoordinator,
         router: ShellNavigationRouter
     ) -> AnyView
+
+    func makeBrowserWorkspaceView(
+        initialURL: URL?,
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView
+}
+
+@MainActor
+public extension PlatformModulesProviding {
+    func makeBrowserWorkspaceView(
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView {
+        makeBrowserWorkspaceView(initialURL: nil, coordinator: coordinator, router: router)
+    }
 }
 
 /// Implemented by Sub-Milestone M2b (`Presentation/Auth/**`).

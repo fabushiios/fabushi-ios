@@ -1,4 +1,4 @@
-use gpui_telegram_client::config::{ClientConfig, ConfigSource, StoredSession};
+use gpui_telegram_client::config::{ClientConfig, ConfigSource, StoredSession, DEFAULT_SERVER_URL};
 use gpui_telegram_client::net::http_client::{
     AgentRunRequest, HttpClient, LoginRequest, RegisterRequest, SendMessageHttpRequest,
 };
@@ -10,7 +10,7 @@ use gpui_telegram_proto::sync::{PtsUpdate, TypingAction, TypingEvent, UpdateEven
 #[tokio::test]
 async fn test_live_cloud_backend_connectivity_and_flow() {
     let base_url = std::env::var("GPUI_TELEGRAM_SERVER_URL")
-        .unwrap_or_else(|_| "http://34.46.77.133:8080".to_string());
+        .unwrap_or_else(|_| DEFAULT_SERVER_URL.to_string());
     let client = HttpClient::new(base_url.clone());
 
     // 1. Health check
@@ -95,7 +95,7 @@ fn test_non_tokio_executor_login_and_ws_start_no_panic() {
     );
 
     let base_url = std::env::var("GPUI_TELEGRAM_SERVER_URL")
-        .unwrap_or_else(|_| "http://34.46.77.133:8080".to_string());
+        .unwrap_or_else(|_| DEFAULT_SERVER_URL.to_string());
     let tg_client = gpui_telegram_client::TelegramClient::new_with_url(base_url);
 
     let login_req = LoginRequest {
@@ -118,7 +118,7 @@ fn test_non_tokio_executor_login_and_ws_start_no_panic() {
 #[tokio::test]
 async fn test_live_cloud_http_send_message_and_chats_and_history() {
     let base_url = std::env::var("GPUI_TELEGRAM_SERVER_URL")
-        .unwrap_or_else(|_| "http://34.46.77.133:8080".to_string());
+        .unwrap_or_else(|_| DEFAULT_SERVER_URL.to_string());
     let client = HttpClient::new(base_url.clone());
 
     let login_req = LoginRequest {
@@ -314,7 +314,7 @@ fn test_cascading_four_tier_configuration_resolution() {
 #[tokio::test]
 async fn test_live_cloud_reaction_roundtrip_and_durable_sqlite_persistence() {
     let base_url = std::env::var("GPUI_TELEGRAM_SERVER_URL")
-        .unwrap_or_else(|_| "http://34.46.77.133:8080".to_string());
+        .unwrap_or_else(|_| DEFAULT_SERVER_URL.to_string());
     let temp_dir = tempfile::tempdir().expect("tempdir");
     let cfg = ClientConfig {
         server_url: base_url.clone(),
@@ -365,7 +365,7 @@ async fn test_live_cloud_reaction_roundtrip_and_durable_sqlite_persistence() {
         .expect("send_message on live server");
     let mid = send_ack.message_id as u64;
 
-    // React against the REAL live server (`http://34.46.77.133:8080`)
+    // React against the REAL live server (`https://connect.ombhrum.com`)
     let rx_resp = client
         .react_to_message(target_chat_id as i64, mid as i64, "👍", Some("add"))
         .await

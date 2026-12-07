@@ -5,7 +5,7 @@ import Security
 // MARK: - Host Configuration (Exact M1b source/host/src/host.rs:55-66 Schema)
 
 public struct FabushiHostConfig: Codable, Sendable, Equatable {
-    public static let defaultServerURL = "http://34.46.77.133:8080"
+    public static let defaultServerURL = "https://connect.ombhrum.com"
     public static let defaultHttpTimeoutSecs: UInt64 = 10
 
     public var appDataDir: String?
@@ -672,6 +672,7 @@ public enum ShellRoute: Sendable, Equatable, Hashable {
     case calls
     case remoteComputer(nodeId: String?)
     case miniApp(id: String?)
+    case browser(url: String?)
     case settings(section: String?)
 }
 

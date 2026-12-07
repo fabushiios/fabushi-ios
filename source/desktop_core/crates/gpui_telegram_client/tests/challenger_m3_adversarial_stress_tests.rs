@@ -396,7 +396,7 @@ fn test_adversarial_session_corruption_and_truncation_resilience() {
 
 #[tokio::test]
 async fn test_adversarial_rejected_session_token_live_cloud_401() {
-    let client = HttpClient::new("http://34.46.77.133:8080".to_string());
+    let client = HttpClient::new(DEFAULT_SERVER_URL.to_string());
 
     // Adversarial probe: forged/expired session token
     let bogus_token = "adversarial_forged_expired_session_token_xyz987";
@@ -712,7 +712,7 @@ async fn test_adversarial_ws_transport_401_terminates_loop_and_clears_session() 
 
     // 1. Store a session file on disk
     let session = StoredSession {
-        server_url: "http://34.46.77.133:8080".to_string(),
+        server_url: DEFAULT_SERVER_URL.to_string(),
         user_id: 77701,
         username: "revoked_ws_user".to_string(),
         token: "adversarial_forged_token_ws_401".to_string(),
@@ -724,7 +724,7 @@ async fn test_adversarial_ws_transport_401_terminates_loop_and_clears_session() 
 
     // 2. Initialize WsTransport with the invalid token against live cloud backend
     let ws_channel = WsChannel::new();
-    let transport = WsTransport::new("http://34.46.77.133:8080".to_string(), ws_channel);
+    let transport = WsTransport::new(DEFAULT_SERVER_URL.to_string(), ws_channel);
     let mut status_rx = transport.subscribe_status();
     transport.set_token(Some(session.token.clone()));
     transport.start();

@@ -56,7 +56,7 @@ public struct FabushiLaunchConfiguration: Sendable, Equatable {
         // 4-tier server URL precedence:
         // Tier 1: CLI `--server-url <url>` or `--server-url=<url>`
         // Tier 2: `GPUI_TELEGRAM_SERVER_URL` > `FABUSHI_E2E_SERVER_URL`
-        // Tiers 3 & 4 (persisted host config & default `http://34.46.77.133:8080`) remain in host when `nil`.
+        // Tiers 3 & 4 (persisted host config & default `https://connect.ombhrum.com`) remain in host when `nil`.
         let rawServerURL = Self.extractCLIServerURL(from: arguments)
             ?? Self.nonEmptyEnv("GPUI_TELEGRAM_SERVER_URL", in: environment)
             ?? Self.nonEmptyEnv("FABUSHI_E2E_SERVER_URL", in: environment)

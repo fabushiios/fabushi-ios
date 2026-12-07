@@ -1044,6 +1044,7 @@ private final class SpyPlatformProvider: PlatformModulesProviding {
     func makeCallsTabView(coordinator: FabushiCoordinator, router: ShellNavigationRouter) -> AnyView { callCount += 1; return AnyView(EmptyView()) }
     func makeSettingsRootView(initialSection: String?, coordinator: FabushiCoordinator, router: ShellNavigationRouter) -> AnyView { callCount += 1; return AnyView(EmptyView()) }
     func makeWalletAndPremiumViews(coordinator: FabushiCoordinator, router: ShellNavigationRouter) -> AnyView { callCount += 1; return AnyView(EmptyView()) }
+    func makeBrowserWorkspaceView(initialURL: URL?, coordinator: FabushiCoordinator, router: ShellNavigationRouter) -> AnyView { callCount += 1; return AnyView(EmptyView()) }
 }
 
 @MainActor

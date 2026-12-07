@@ -22,8 +22,8 @@ settings:
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     HEADER_SEARCH_PATHS:
       - $(SRCROOT)/../../source/host/include
-    MARKETING_VERSION: 1.2.65
-    CURRENT_PROJECT_VERSION: 34
+    MARKETING_VERSION: 2.0.0
+    CURRENT_PROJECT_VERSION: 35
 targets:
   Fabushi:
     type: application
@@ -86,6 +86,7 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: '1,2'
         CODE_SIGN_ENTITLEMENTS: Fabushi/Fabushi.entitlements
+        PROVISIONING_PROFILE_SPECIFIER: $(FABUSHI_APP_PROVISIONING_PROFILE)
         'LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]':
           - $(inherited)
           - $(SRCROOT)/../../build/rust/iphonesimulator
@@ -175,6 +176,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.ombhrum.fabushi.broadcast
         CODE_SIGN_ENTITLEMENTS: FabushiBroadcastUpload/FabushiBroadcastUpload.entitlements
+        PROVISIONING_PROFILE_SPECIFIER: $(FABUSHI_BROADCAST_PROVISIONING_PROFILE)
         GENERATE_INFOPLIST_FILE: YES
         SKIP_INSTALL: YES
     info:

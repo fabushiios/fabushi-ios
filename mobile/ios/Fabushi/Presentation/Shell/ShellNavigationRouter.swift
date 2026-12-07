@@ -159,6 +159,13 @@ public enum ShellDeepLinkParser: Sendable {
             let id = remainingSegments.first ?? queryMap["id"]
             return .route(.miniApp(id: id))
 
+        case "browser", "web":
+            let rawURL = queryMap["url"]
+                ?? (remainingSegments.isEmpty ? nil : remainingSegments.joined(separator: "/"))
+            let trimmed = rawURL?.trimmingCharacters(in: .whitespacesAndNewlines)
+            let resolvedURL = (trimmed?.isEmpty == false) ? trimmed : nil
+            return .route(.browser(url: resolvedURL))
+
         case "settings":
             let section = remainingSegments.first ?? queryMap["section"]
             return .route(.settings(section: section))
@@ -216,6 +223,14 @@ public final class ShellNavigationRouter {
             }
         }
     }
+    public var isBrowserPresented: Bool = false {
+        didSet {
+            if isBrowserPresented {
+                toastController.clearAllChatScopedToasts()
+            }
+        }
+    }
+    public var presentedBrowserURL: String?
 
     /// Runtime passcode lock policy and lock state (initialized from `launchConfiguration.requirePasscode`,
     /// writable by M2b Security when user enables/disables passcode at runtime).
@@ -294,10 +309,11 @@ public final class ShellNavigationRouter {
             }
             clearModalSheetFlags()
             dismissInspector()
-            if case .calls = activeRoute {
+            switch activeRoute {
+            case .calls, .miniApp, .browser:
                 restoreLastWorkspaceRouteKeepingActiveTab(coordinator: coordinator)
-            } else if case .miniApp = activeRoute {
-                restoreLastWorkspaceRouteKeepingActiveTab(coordinator: coordinator)
+            default:
+                break
             }
             return
         case .studio:
@@ -340,11 +356,13 @@ public final class ShellNavigationRouter {
     }
 
     /// Dismisses active modal sheets and restores `activeRoute` & `coordinator.activeRoute`
-    /// back to `lastWorkspaceRoute` whenever dismissing `.calls` or `.miniApp`.
+    /// back to `lastWorkspaceRoute` whenever dismissing `.calls`, `.miniApp`, or compact `.browser`.
     public func dismissActiveModalSheet(
         coordinator: FabushiCoordinator,
-        dismissCompactInspector: Bool = false
+        dismissCompactInspector: Bool = false,
+        dismissCompactBrowser: Bool = false
     ) {
+        let hadAccountSwitcher = isAccountSwitcherPresented
         isAccountSwitcherPresented = false
         presentedMiniAppId = nil
         isCallsSheetPresented = false
@@ -354,6 +372,15 @@ public final class ShellNavigationRouter {
 
         switch activeRoute {
         case .calls, .miniApp:
+            let restored = lastWorkspaceRoute
+            activeRoute = restored
+            if coordinator.activeRoute != restored {
+                coordinator.activeRoute = restored
+            }
+            applyTabAndModalState(for: restored)
+        case .browser where dismissCompactBrowser || !hadAccountSwitcher:
+            isBrowserPresented = false
+            presentedBrowserURL = nil
             let restored = lastWorkspaceRoute
             activeRoute = restored
             if coordinator.activeRoute != restored {
@@ -451,7 +478,7 @@ public final class ShellNavigationRouter {
 
     /// Returns true whenever a blocking modal overlay or lock screen obscures the chat stage
     /// (passcode lock, primary/add-account onboarding hold, account switcher, calls sheet,
-    /// mini app sheet, or compact iPhone inspector sheet).
+    /// mini app sheet, compact browser sheet, or compact iPhone inspector sheet).
     public func hasBlockingOverlay(isCompact: Bool) -> Bool {
         if isPasscodeLocked || isHoldingPrimaryAuthGate || isHoldingAddAccountGate {
             return true
@@ -459,7 +486,7 @@ public final class ShellNavigationRouter {
         if isAccountSwitcherPresented || isCallsSheetPresented || presentedMiniAppId != nil {
             return true
         }
-        if isCompact && isInspectorPresented {
+        if isCompact && (isInspectorPresented || isBrowserPresented) {
             return true
         }
         return false
@@ -653,6 +680,8 @@ public final class ShellNavigationRouter {
         }
         isCallsSheetPresented = false
         presentedMiniAppId = nil
+        isBrowserPresented = false
+        presentedBrowserURL = nil
         activeMiniAppPip = nil
         activeCallPip = nil
         activeRemoteControlStatus = nil
@@ -688,6 +717,8 @@ public final class ShellNavigationRouter {
     private func clearModalSheetFlags() {
         isCallsSheetPresented = false
         presentedMiniAppId = nil
+        isBrowserPresented = false
+        presentedBrowserURL = nil
         isAccountSwitcherPresented = false
     }
 
@@ -733,11 +764,22 @@ public final class ShellNavigationRouter {
             dismissInspector()
             isCallsSheetPresented = true
             presentedMiniAppId = nil
+            isBrowserPresented = false
+            presentedBrowserURL = nil
         case .miniApp(let id):
             isAccountSwitcherPresented = false
             dismissInspector()
             presentedMiniAppId = id ?? "catalog"
             isCallsSheetPresented = false
+            isBrowserPresented = false
+            presentedBrowserURL = nil
+        case .browser(let url):
+            isAccountSwitcherPresented = false
+            dismissInspector()
+            isCallsSheetPresented = false
+            presentedMiniAppId = nil
+            isBrowserPresented = true
+            presentedBrowserURL = url
         }
     }
 }

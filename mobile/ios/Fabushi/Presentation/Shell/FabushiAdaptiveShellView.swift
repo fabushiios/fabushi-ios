@@ -49,6 +49,7 @@ public struct FabushiAdaptiveShellView: View {
         case accountSwitcher
         case calls
         case miniApp(String)
+        case browser(String?)
         case compactInspector(InspectorTarget)
 
         var id: String {
@@ -56,6 +57,7 @@ public struct FabushiAdaptiveShellView: View {
             case .accountSwitcher: return "accountSwitcher"
             case .calls: return "calls"
             case .miniApp(let appId): return "miniApp:\(appId)"
+            case .browser(let url): return "browser:\(url ?? "home")"
             case .compactInspector: return "compactInspector"
             }
         }
@@ -117,6 +119,9 @@ public struct FabushiAdaptiveShellView: View {
                 if router.isCallsSheetPresented {
                     return .calls
                 }
+                if horizontalSizeClass == .compact, router.isBrowserPresented {
+                    return .browser(router.presentedBrowserURL)
+                }
                 if horizontalSizeClass == .compact,
                    hasActiveChatWorkspace,
                    router.isInspectorPresented,
@@ -130,7 +135,8 @@ public struct FabushiAdaptiveShellView: View {
                 guard !router.isPasscodeLocked, !isPrivacyBlurActive else { return }
                 router.dismissActiveModalSheet(
                     coordinator: coordinator,
-                    dismissCompactInspector: horizontalSizeClass == .compact
+                    dismissCompactInspector: horizontalSizeClass == .compact,
+                    dismissCompactBrowser: horizontalSizeClass == .compact
                 )
             }
         )
@@ -326,6 +332,29 @@ public struct FabushiAdaptiveShellView: View {
                             coordinator: coordinator,
                             router: router
                         )
+                    case .browser(let urlString):
+                        NavigationStack {
+                            registry.platform.makeBrowserWorkspaceView(
+                                initialURL: urlString.flatMap(URL.init(string:)),
+                                coordinator: coordinator,
+                                router: router
+                            )
+                            .toolbar {
+                                ToolbarItem(placement: .topBarTrailing) {
+                                    Button {
+                                        router.dismissActiveModalSheet(
+                                            coordinator: coordinator,
+                                            dismissCompactBrowser: true
+                                        )
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .fabushiMinimumTouchTarget()
+                                    }
+                                    .accessibilityLabel(theme.localized("hig.common.close"))
+                                    .accessibilityIdentifier("fabushi.shell.browser.closeButton")
+                                }
+                            }
+                        }
                     case .compactInspector(let target):
                         registry.messaging.makeContextInspectorView(
                             target: target,
@@ -437,7 +466,7 @@ public struct FabushiAdaptiveShellView: View {
             Divider()
 
             ForEach(FabushiShellTab.allCases) { tab in
-                let isSelected = router.activeTab == tab
+                let isSelected = router.activeTab == tab && !router.isBrowserPresented
                 Button {
                     router.selectTab(tab, coordinator: coordinator)
                 } label: {
@@ -455,6 +484,22 @@ public struct FabushiAdaptiveShellView: View {
                 .accessibilityIdentifier(tab.accessibilityIdentifier)
             }
 
+            Button {
+                router.navigate(to: .browser(url: nil), coordinator: coordinator)
+            } label: {
+                Image(systemName: "globe")
+                    .fabushiFont(.headline)
+                    .foregroundStyle(router.isBrowserPresented ? theme.accentForegroundColor : theme.textSecondary)
+                    .fabushiMinimumTouchTarget()
+                    .background(
+                        router.isBrowserPresented ? theme.accentColor : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(browserDisplayTitle)
+            .accessibilityIdentifier("fabushi.shell.sidebar.browser")
+
             Spacer()
 
             accountSwitcherButton
@@ -466,6 +511,10 @@ public struct FabushiAdaptiveShellView: View {
         .accessibilityIdentifier(FabushiAccessibilityIDs.Shell.sidebarCollapsedRail)
     }
 
+    private var browserDisplayTitle: String {
+        theme.locale == .zhHans ? "内置浏览器" : "Browser"
+    }
+
     private var expandedSidebarView: some View {
         VStack(spacing: 0) {
             HStack(spacing: 8) {
@@ -475,6 +524,17 @@ public struct FabushiAdaptiveShellView: View {
                     wsStatus: coordinator.settingsStore.wsConnectionStatus
                 )
                 Spacer(minLength: 4)
+                Button {
+                    router.navigate(to: .browser(url: nil), coordinator: coordinator)
+                } label: {
+                    Image(systemName: "globe")
+                        .fabushiFont(.headline)
+                        .foregroundStyle(router.isBrowserPresented ? theme.accentColor : theme.textPrimary)
+                        .fabushiMinimumTouchTarget()
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(browserDisplayTitle)
+                .accessibilityIdentifier("fabushi.shell.sidebar.browser")
                 Button {
                     router.toggleSidebar()
                 } label: {
@@ -493,7 +553,7 @@ public struct FabushiAdaptiveShellView: View {
 
             HStack(spacing: 4) {
                 ForEach(FabushiShellTab.allCases) { tab in
-                    let isSelected = router.activeTab == tab
+                    let isSelected = router.activeTab == tab && !router.isBrowserPresented
                     Button {
                         router.selectTab(tab, coordinator: coordinator)
                     } label: {
@@ -543,23 +603,35 @@ public struct FabushiAdaptiveShellView: View {
                         )
                         .fabushiFont(.body)
                         .foregroundStyle(
-                            router.activeTab == tab ? theme.accentColor : theme.textPrimary
+                            (router.activeTab == tab && !router.isBrowserPresented) ? theme.accentColor : theme.textPrimary
                         )
                         .frame(maxWidth: .infinity, minHeight: FabushiLayoutMetrics.minTouchTarget, alignment: .leading)
                     }
                     .buttonStyle(.plain)
                 }
+                Button {
+                    router.navigate(to: .browser(url: nil), coordinator: coordinator)
+                } label: {
+                    Label(browserDisplayTitle, systemImage: "globe")
+                        .fabushiFont(.body)
+                        .foregroundStyle(router.isBrowserPresented ? theme.accentColor : theme.textPrimary)
+                        .frame(maxWidth: .infinity, minHeight: FabushiLayoutMetrics.minTouchTarget, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("fabushi.shell.sidebar.browserRow")
             }
             .listStyle(.sidebar)
             .scrollContentBackground(.hidden)
         }
     }
 
-    /// Shared workspace route underneath modal `.calls`/`.miniApp` sheets so both iPad and
-    /// compact iPhone preserve active conversation `@State` without duplicating live modal surfaces.
+    /// Shared workspace route underneath modal `.calls`/`.miniApp` (and compact `.browser`) sheets
+    /// so both iPad and compact iPhone preserve active conversation `@State` without duplicating live surfaces.
     private var resolvedWorkspaceRoute: ShellRoute {
         switch router.activeRoute {
         case .calls, .miniApp:
+            return router.lastWorkspaceRoute
+        case .browser where horizontalSizeClass == .compact:
             return router.lastWorkspaceRoute
         default:
             return router.activeRoute
@@ -592,6 +664,12 @@ public struct FabushiAdaptiveShellView: View {
                 case .remoteComputer(let nodeId):
                     registry.platform.makeRemoteComputerWorkbenchView(
                         nodeId: nodeId,
+                        coordinator: coordinator,
+                        router: router
+                    )
+                case .browser(let urlString):
+                    registry.platform.makeBrowserWorkspaceView(
+                        initialURL: urlString.flatMap(URL.init(string:)),
                         coordinator: coordinator,
                         router: router
                     )

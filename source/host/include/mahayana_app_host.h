@@ -19,7 +19,7 @@ extern "C" {
  * Config JSON fields (all optional; NULL or empty string uses safe defaults):
  *   - "app_data_dir" / "storage_dir": sandbox directory for SQLite WAL, CAS, Tantivy, Vault
  *   - "storage_passphrase": optional storage passphrase
- *   - "server_url": backend server base URL (defaults to http://34.46.77.133:8080)
+ *   - "server_url": backend server base URL (defaults to https://connect.ombhrum.com)
  *   - "http_timeout_secs": HTTP timeout seconds (default 10)
  *   - "test_mode": boolean enabling test-only diagnostics (default false)
  *   - "ios_sandbox_strict": boolean enforcing fail-closed iOS sandbox capability policy

@@ -215,9 +215,38 @@ public struct FabushiCallEngineStartResult: Decodable, Sendable, Equatable {
 }
 
 public struct FabushiCallEngineAcceptResult: Decodable, Sendable, Equatable {
-    public let answer: String?
+    /// Signaling answer returned by Rust `WebRtcCallEngine::accept_incoming()`
+    /// (externally tagged `{"Answer": {"call_id": "...", "sdp": "..."}}`, flat object, or plain SDP string).
+    public let answer: FabushiJSONValue?
     public let outboundFrames: [FabushiJSONValue]
     public let emojiFingerprint: String?
+
+    /// Extracts the SDP answer string from either an externally tagged `SignalingFrame::Answer`
+    /// object (`{"Answer": {"call_id": ..., "sdp": ...}}`), a flat `{"sdp": ...}` object, or a plain string.
+    public var answerSdp: String? {
+        guard let answer else { return nil }
+        if let rawString = answer.stringValue, !rawString.isEmpty {
+            return rawString
+        }
+        if let nested = answer["Answer"]?["sdp"]?.stringValue, !nested.isEmpty {
+            return nested
+        }
+        if let flat = answer["sdp"]?.stringValue, !flat.isEmpty {
+            return flat
+        }
+        return nil
+    }
+
+    /// Extracts `call_id` from an externally tagged `SignalingFrame::Answer` or flat object.
+    public var answerCallId: String? {
+        if let nested = answer?["Answer"]?["call_id"]?.stringValue, !nested.isEmpty {
+            return nested
+        }
+        if let flat = answer?["call_id"]?.stringValue, !flat.isEmpty {
+            return flat
+        }
+        return nil
+    }
 
     enum CodingKeys: String, CodingKey {
         case answer
@@ -227,7 +256,12 @@ public struct FabushiCallEngineAcceptResult: Decodable, Sendable, Equatable {
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        answer = try c.decodeIfPresent(String.self, forKey: .answer)
+        let rawAnswer = try c.decodeIfPresent(FabushiJSONValue.self, forKey: .answer)
+        if case .null = rawAnswer {
+            answer = nil
+        } else {
+            answer = rawAnswer
+        }
         outboundFrames = try c.decodeIfPresent([FabushiJSONValue].self, forKey: .outboundFrames) ?? []
         emojiFingerprint = try c.decodeIfPresent(String.self, forKey: .emojiFingerprint)
     }

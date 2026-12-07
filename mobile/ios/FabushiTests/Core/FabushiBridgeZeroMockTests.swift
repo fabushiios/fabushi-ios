@@ -214,7 +214,7 @@ final class FabushiBridgeZeroMockTests: XCTestCase, @unchecked Sendable {
         // Real M1b event JSON schemas parsed accurately
         let connEvent = TelegramEventStream.parseEvent(
             type: "connectionStateChanged",
-            json: #"{"status":"Connected","server_url":"http://34.46.77.133:8080"}"#
+            json: #"{"status":"Connected","server_url":"https://connect.ombhrum.com"}"#
         )
         XCTAssertEqual(connEvent, .connectionStateChanged(state: "Connected"))
 

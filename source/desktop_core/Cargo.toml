@@ -118,12 +118,21 @@ strip = "debuginfo"
 incremental = false
 codegen-units = 256
 
+# Optimize bot-browser (both lib linked into integration tests under `dev` and test
+# binaries under `test`) so its <500ms DoS secret-scanner perf tests stay deterministic
+# on shared CI runners without relaxing any test assertion.
+[profile.dev.package.bot-browser]
+opt-level = 2
+
 [profile.test]
 opt-level = 0
 debug = 0
 strip = "debuginfo"
 incremental = false
 codegen-units = 16
+
+[profile.test.package.bot-browser]
+opt-level = 2
 
 [profile.ci]
 inherits = "test"

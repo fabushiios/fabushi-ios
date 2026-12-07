@@ -445,6 +445,15 @@ mod tests {
 
         let url_ssl = WsTransport::format_ws_url("https://secure.example.com/", "token_xyz");
         assert_eq!(url_ssl, "wss://secure.example.com/api/v1/ws?token=token_xyz");
+
+        let url_default = WsTransport::format_ws_url(
+            crate::config::DEFAULT_SERVER_URL,
+            "default_token",
+        );
+        assert_eq!(
+            url_default,
+            "wss://connect.ombhrum.com/api/v1/ws?token=default_token"
+        );
     }
 
     #[test]

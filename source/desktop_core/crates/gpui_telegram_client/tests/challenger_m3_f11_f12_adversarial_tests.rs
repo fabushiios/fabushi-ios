@@ -1,3 +1,4 @@
+use gpui_telegram_client::config::DEFAULT_SERVER_URL;
 use gpui_telegram_client::net::http_client::{
     HttpClient, HttpClientError, LoginRequest, SendMessageHttpRequest,
 };
@@ -9,7 +10,7 @@ use gpui_telegram_proto::sync::{PtsUpdate, TypingAction, TypingEvent, UpdateEven
 use gpui_telegram_proto::ws::WsServerFrame;
 use std::time::Duration;
 
-const LIVE_CLOUD_URL: &str = "http://34.46.77.133:8080";
+const LIVE_CLOUD_URL: &str = DEFAULT_SERVER_URL;
 
 fn get_live_client() -> HttpClient {
     let url = std::env::var("GPUI_TELEGRAM_SERVER_URL")

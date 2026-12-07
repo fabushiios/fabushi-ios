@@ -25,6 +25,7 @@ public final class FabushiCallSessionController {
     public private(set) var isCameraEnabled: Bool = false
     public private(set) var isScreenSharing: Bool = false
     public private(set) var emojiFingerprint: String? = nil
+    public private(set) var lastAnswerSdp: String? = nil
     public private(set) var audioLevel: Double = 0
     public private(set) var isSpeaking: Bool = false
     public private(set) var elapsedSeconds: Int = 0
@@ -163,6 +164,7 @@ public final class FabushiCallSessionController {
         isCameraEnabled = false
         isScreenSharing = false
         emojiFingerprint = nil
+        lastAnswerSdp = nil
         audioLevel = 0
         isSpeaking = false
         elapsedSeconds = 0
@@ -490,6 +492,19 @@ public final class FabushiCallSessionController {
             if let fp = accepted.emojiFingerprint, !fp.isEmpty {
                 emojiFingerprint = fp
             }
+            if let answerSdp = accepted.answerSdp, !answerSdp.isEmpty {
+                lastAnswerSdp = answerSdp
+                _ = try? await coordinator.dispatchFenced(
+                    method: FabushiRPCNamespace.calls.method("signal"),
+                    params: FabushiCallSignalRequest(
+                        callId: callId,
+                        signalType: "answer",
+                        sdp: answerSdp,
+                        targetUserId: activePeerUserId
+                    )
+                ) as FabushiJSONValue
+                guard coordinator.accountScopeGeneration == capturedGen else { return }
+            }
         }
 
         await configureLiveKitPeerConnectionIfPossible(enableVideo: isVideoCall, expectedGeneration: capturedGen)
@@ -537,6 +552,7 @@ public final class FabushiCallSessionController {
         ) as FabushiJSONValue
 
         callState = .ended
+        lastAnswerSdp = nil
         router.activeCallPip = nil
 
         if showRating, let finishedCallId {

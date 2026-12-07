@@ -170,7 +170,8 @@ final class FabushiMessagingM3bInspectorE2EEMediaTests: XCTestCase, @unchecked S
                 ])
             case ("PATCH", "/api/v1/fabushi-bots/301"):
                 if let obj = try? JSONSerialization.jsonObject(with: Data(req.bodyString.utf8)) as? [String: Any] {
-                    patchedPreferredModel.withLock { $0 = obj["preferred_model"] as? String }
+                    let preferredModel = obj["preferred_model"] as? String
+                    patchedPreferredModel.withLock { $0 = preferredModel }
                 }
                 return .jsonObject(200, [
                     "bot_user_id": 301,

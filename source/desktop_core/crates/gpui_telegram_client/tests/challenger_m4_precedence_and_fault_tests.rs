@@ -712,7 +712,7 @@ async fn test_adversarial_ws_transport_401_live_cloud_halts_and_wipes_session() 
     set_env_var("HOME", temp_home.path());
 
     let cloud_url = env::var("GPUI_TELEGRAM_SERVER_URL")
-        .unwrap_or_else(|_| "http://34.46.77.133:8080".to_string());
+        .unwrap_or_else(|_| DEFAULT_SERVER_URL.to_string());
 
     // 1. Store dummy session
     let session = StoredSession {

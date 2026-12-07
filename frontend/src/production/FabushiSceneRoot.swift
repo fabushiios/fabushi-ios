@@ -209,6 +209,29 @@ private struct FabushiProductionSceneRoot: View {
     }
 }
 
+/// Canonical Milestone A bootstrap registering all 5 production feature modules
+/// (M2b Auth + Security, M3 Messaging, M4 Agent Studio, M5 Platform) and binding
+/// logout/server-switch secret purgers onto the target coordinator.
+@MainActor
+internal enum FabushiCanonicalModuleBootstrap {
+    static func registerAll(
+        in registry: FabushiFeatureModuleRegistry,
+        coordinator: FabushiCoordinator,
+        passcodeController: FabushiPasscodeLockController = .shared
+    ) {
+        let securityModule = FabushiSecurityModule(passcodeController: passcodeController)
+        securityModule.installLogoutSecretsPurger(on: coordinator)
+        let agentStudioModule = FabushiAgentStudioModule()
+        agentStudioModule.installLogoutCleanup(on: coordinator)
+
+        registry.register(auth: FabushiAuthModule())
+        registry.register(security: securityModule)
+        registry.register(messaging: FabushiMessagingModule())
+        registry.register(agentStudio: agentStudioModule)
+        registry.register(platform: FabushiPlatformModule())
+    }
+}
+
 @MainActor
 private struct FabushiCanonicalSceneHost: View {
     private let launchConfiguration: FabushiLaunchConfiguration
@@ -221,10 +244,11 @@ private struct FabushiCanonicalSceneHost: View {
     init(launchConfiguration: FabushiLaunchConfiguration) {
         self.launchConfiguration = launchConfiguration
         let passcodeController = FabushiPasscodeLockController.shared
-        let securityModule = FabushiSecurityModule(passcodeController: passcodeController)
-        securityModule.installLogoutSecretsPurger(on: FabushiCoordinator.shared)
-        FabushiFeatureModuleRegistry.shared.register(auth: FabushiAuthModule())
-        FabushiFeatureModuleRegistry.shared.register(security: securityModule)
+        FabushiCanonicalModuleBootstrap.registerAll(
+            in: FabushiFeatureModuleRegistry.shared,
+            coordinator: FabushiCoordinator.shared,
+            passcodeController: passcodeController
+        )
         let initialTheme = FabushiTheme()
         initialTheme.applyLaunchConfiguration(launchConfiguration)
         self._theme = State(initialValue: initialTheme)

@@ -120,9 +120,9 @@ public final class FabushiPlatformModule: PlatformModulesProviding {
         )
     }
 
-    /// Public M6 `D16-01` Built-in Interactive Browser & Automation App Store factory hook.
+    /// Built-in Interactive Browser & Automation App Store factory (`PlatformModulesProviding`, `D16-01`).
     public func makeBrowserWorkspaceView(
-        initialURL: URL? = nil,
+        initialURL: URL?,
         coordinator: FabushiCoordinator,
         router: ShellNavigationRouter
     ) -> AnyView {

@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 static TMP_COUNTER: AtomicU64 = AtomicU64::new(1);
 
 
-pub const DEFAULT_SERVER_URL: &str = "http://34.46.77.133:8080";
+pub const DEFAULT_SERVER_URL: &str = "https://connect.ombhrum.com";
 pub const DEFAULT_HTTP_TIMEOUT_SECS: u64 = 10;
 pub const DEFAULT_WS_PING_INTERVAL_SECS: u64 = 25;
 pub const DEFAULT_MAX_RECONNECT_ATTEMPTS: u32 = 10;
@@ -85,7 +85,7 @@ impl ClientConfig {
     /// 1. CLI arguments (`--server-url <url>`, `--server-url=<url>`, `-s <url>`)
     /// 2. Environment variable `GPUI_TELEGRAM_SERVER_URL`
     /// 3. Configuration file `~/.config/gpui_telegram/config.json`
-    /// 4. Fallback default (`http://127.0.0.1:8080`)
+    /// 4. Fallback default (`https://connect.ombhrum.com`)
     pub fn resolve_with_args(args: &[String]) -> Self {
         let mut cli_url: Option<String> = None;
         let mut cli_proxy: Option<String> = None;
@@ -633,6 +633,15 @@ mod tests {
                 .join("share")
                 .join("gpui_telegram")
                 .join("session.json")
+        );
+    }
+
+    #[test]
+    fn test_default_server_url_is_self_hosted_https() {
+        assert_eq!(DEFAULT_SERVER_URL, "https://connect.ombhrum.com");
+        assert_eq!(
+            ClientConfig::default().server_url,
+            "https://connect.ombhrum.com"
         );
     }
 }

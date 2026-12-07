@@ -256,6 +256,14 @@ public final class DefaultPlatformModulesProvider: PlatformModulesProviding {
     ) -> AnyView {
         AnyView(DefaultCapabilityLedgerView())
     }
+
+    public func makeBrowserWorkspaceView(
+        initialURL: URL?,
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView {
+        AnyView(DefaultBrowserWorkspaceSurface(initialURL: initialURL))
+    }
 }
 
 @MainActor
@@ -632,6 +640,25 @@ private struct DefaultRemoteWorkbenchSurface: View {
         .navigationTitle(theme.localized("hig.tab.remote"))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(FabushiAccessibilityIDs.Remote.workbench)
+    }
+}
+
+@MainActor
+private struct DefaultBrowserWorkspaceSurface: View {
+    let initialURL: URL?
+    @Environment(FabushiTheme.self) private var injectedTheme: FabushiTheme?
+    private var theme: FabushiTheme { injectedTheme ?? .default }
+
+    var body: some View {
+        FabushiEmptyStateView(
+            title: theme.locale == .zhHans ? "内置浏览器" : "Browser",
+            systemImage: "globe",
+            descriptionText: initialURL?.absoluteString ?? theme.localized("hig.module.miniAppSubtitle"),
+            accessibilityID: "fabushi.browser.defaultSurface"
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(theme.surfacePrimary)
+        .navigationTitle(theme.locale == .zhHans ? "内置浏览器" : "Browser")
     }
 }
 
