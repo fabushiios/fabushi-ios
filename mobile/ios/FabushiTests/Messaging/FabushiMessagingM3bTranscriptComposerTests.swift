@@ -104,6 +104,7 @@ final class FabushiMessagingM3bTranscriptComposerTests: XCTestCase, @unchecked S
                     "pts_count": 1,
                     "duplicate": false,
                     "date_ms": 1_730_500_000_000,
+                    "date": "2026-11-25T15:00:00Z",
                     "sender_id": 1001,
                     "chat_id": 501,
                     "text": "Following up on that quote",
@@ -420,8 +421,12 @@ final class FabushiMessagingM3bTranscriptComposerTests: XCTestCase, @unchecked S
                 }
                 return .jsonObject(200, [
                     "message_id": 8801,
+                    "id": 8801,
                     "pts": 10,
+                    "pts_count": 1,
+                    "duplicate": false,
                     "date_ms": 1_730_000_000_000,
+                    "date": "2026-11-25T15:00:00Z",
                     "sender_id": 1001,
                     "chat_id": 801,
                     "text": "ok",
@@ -569,8 +574,12 @@ final class FabushiMessagingM3bTranscriptComposerTests: XCTestCase, @unchecked S
                 forwardedBodies.withLock { $0.append(req.bodyString) }
                 return .jsonObject(200, [
                     "message_id": 909,
+                    "id": 909,
                     "pts": 60,
+                    "pts_count": 1,
+                    "duplicate": false,
                     "date_ms": 1_730_000_000_000,
+                    "date": "2026-11-25T15:00:00Z",
                     "sender_id": 1001,
                     "chat_id": 902,
                     "text": "Edited body",

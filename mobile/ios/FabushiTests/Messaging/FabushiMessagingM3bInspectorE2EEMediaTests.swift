@@ -110,13 +110,15 @@ final class FabushiMessagingM3bInspectorE2EEMediaTests: XCTestCase, @unchecked S
                     "pts": 15,
                 ])
             case ("GET", "/api/v1/chats/301/members"):
-                return .jsonObject(200, [[
-                    "user_id": 1001,
-                    "first_name": "Alice",
-                    "role": "owner",
-                    "admin_rights": 0,
-                    "joined_at_ms": 1_730_000_000_000,
-                ]])
+                return .jsonObject(200, [
+                    "members": [[
+                        "user_id": 1001,
+                        "first_name": "Alice",
+                        "role": "owner",
+                        "admin_rights": 0,
+                        "joined_at_ms": 1_730_000_000_000,
+                    ]],
+                ])
             case ("GET", "/api/v1/chats/301/invites"):
                 return .jsonObject(200, [])
             case ("GET", "/api/v1/chats/301/pins"):

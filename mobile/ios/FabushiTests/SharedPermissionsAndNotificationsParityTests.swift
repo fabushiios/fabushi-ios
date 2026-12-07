@@ -733,8 +733,8 @@ final class SharedPermissionsAndNotificationsParityTests: XCTestCase {
         )
 
         let root = project.components(separatedBy: "\ntargets:\n")[0]
-        XCTAssertTrue(root.contains("MARKETING_VERSION: 1.2.65"))
-        XCTAssertTrue(root.contains("CURRENT_PROJECT_VERSION: 34"))
+        XCTAssertTrue(root.contains("MARKETING_VERSION: 2.0.0"))
+        XCTAssertTrue(root.contains("CURRENT_PROJECT_VERSION: 35"))
 
         let broadcast = project.components(
             separatedBy: "\n  FabushiBroadcastUpload:\n"
