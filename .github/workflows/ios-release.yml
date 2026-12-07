@@ -1,0 +1,734 @@
+name: iOS Release & GitHub Publish
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: Release tag name (e.g. v2.0.0). Leave empty to derive v<MARKETING_VERSION> from project.yml.
+        required: false
+        type: string
+      prerelease:
+        description: Mark the GitHub Release as a prerelease.
+        required: false
+        type: boolean
+        default: false
+      upload_testflight:
+        description: If signed IPA export succeeds, also validate & upload to App Store Connect TestFlight.
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: ios-release-${{ github.ref_name }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+env:
+  IOS_EXPECTED_HEAD: ${{ github.sha }}
+  GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  RUST_BACKTRACE: "1"
+  SCCACHE_GHA_ENABLED: "true"
+  SCCACHE_IDLE_TIMEOUT: "0"
+  RUSTC_WRAPPER: "sccache"
+  CI: "true"
+
+jobs:
+  authority-and-lock:
+    name: Release Authority & Lock Verification
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact release source
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ env.IOS_EXPECTED_HEAD }}
+          fetch-depth: 1
+
+      - name: Verify exact source checkout & upstream authority at start
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$IOS_EXPECTED_HEAD"
+          git show -s --format='source_sha=%H source_tree=%T' HEAD
+          python3 scripts/check-desktop-main-ios-architecture.py --authority-only
+
+      - name: Resolve canonical bhrumom/gpui-fabushi@main lock
+        id: desktop-main-lock
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY' >> "$GITHUB_OUTPUT"
+          import json
+          from pathlib import Path
+          lock = json.loads(Path("manifests/desktop-main-authority.json").read_text(encoding="utf-8"))
+          assert lock["repository"] == "bhrumom/gpui-fabushi" and lock["branch"] == "main", lock
+          pin_mode = lock.get("authorityPinMode", "live-main")
+          assert pin_mode in {"live-main", "fixed-baseline"}, lock
+          print("sha=" + lock["commit"])
+          print("tree=" + lock["rootTreeSha"])
+          print("tag=" + str(lock.get("releaseTag", "")))
+          PY
+
+      - name: Checkout exact bhrumom/gpui-fabushi@main snapshot
+        uses: actions/checkout@v5
+        with:
+          repository: bhrumom/gpui-fabushi
+          ref: ${{ steps.desktop-main-lock.outputs.sha }}
+          path: desktop-main-source
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Verify strict authority lock & full tracked Git tree
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git -C desktop-main-source rev-parse HEAD)" = "${{ steps.desktop-main-lock.outputs.sha }}"
+          test "$(git -C desktop-main-source rev-parse 'HEAD^{tree}')" = "${{ steps.desktop-main-lock.outputs.tree }}"
+          python3 scripts/check-desktop-main-ios-architecture.py --strict --desktop-checkout desktop-main-source
+
+      - name: Run authority checker unit tests
+        run: python3 -m unittest discover -s tests -p 'test_desktop_main_authority.py' -v
+
+      - name: Verify upstream authority unchanged at job end
+        if: always()
+        run: python3 scripts/check-desktop-main-ios-architecture.py --authority-only
+
+  rust-ios-staticlibs:
+    name: Release Rust Host iOS Staticlibs & Symbol Proof (macOS-15)
+    needs: [authority-and-lock]
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - name: Checkout exact release source
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ env.IOS_EXPECTED_HEAD }}
+          fetch-depth: 1
+
+      - name: Verify exact checkout, Xcode 16.4 & upstream authority at start
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$IOS_EXPECTED_HEAD"
+          sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
+          xcodebuild -version
+          python3 scripts/check-desktop-main-ios-architecture.py --authority-only
+
+      - name: Install protobuf & cmake
+        run: |
+          set -euo pipefail
+          command -v protoc >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install protobuf
+          command -v cmake >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install cmake
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+          components: llvm-tools
+
+      - uses: mozilla-actions/sccache-action@v0.0.11
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            source/host -> target
+          cache-on-failure: true
+          shared-key: "macos15-release-host-staticlib-v1"
+
+      - name: Start sccache server
+        run: |
+          set -euo pipefail
+          for attempt in 1 2 3; do
+            if sccache --start-server; then exit 0; fi
+            sccache --stop-server >/dev/null 2>&1 || true
+            sleep $((attempt * 5))
+          done
+          echo "RUSTC_WRAPPER=" >> "$GITHUB_ENV"
+
+      - name: Cross-compile libmahayana_app_host.a (iphoneos + iphonesimulator arm64)
+        env:
+          CARGO_TARGET_DIR: ${{ github.workspace }}/source/host/target
+          CONFIGURATION: Release
+          FORCE_RELEASE: "1"
+          IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+        run: |
+          set -euo pipefail
+          bash scripts/build-mahayana-ios.sh iphonesimulator arm64
+          bash scripts/build-mahayana-ios.sh iphoneos arm64
+
+      - name: Verify C11 header & 29 exported Mach-O C-ABI symbols
+        run: |
+          set -euo pipefail
+          xcrun --sdk iphonesimulator clang -fsyntax-only -std=c11 -Wall -Wextra -Werror source/host/include/mahayana_app_host.h
+          xcrun --sdk iphoneos clang -fsyntax-only -std=c11 -Wall -Wextra -Werror source/host/include/mahayana_app_host.h
+          SYSROOT="$(rustc --print sysroot)"
+          HOST_TRIPLE="$(rustc -vV | awk '/^host:/ {print $2}')"
+          LLVM_NM="$SYSROOT/lib/rustlib/$HOST_TRIPLE/bin/llvm-nm"
+          test -x "$LLVM_NM"
+          REQUIRED_SYMBOLS=(
+            _fabushi_host_create
+            _fabushi_host_dispatch
+            _fabushi_host_poll_events
+            _fabushi_host_cancel
+            _fabushi_host_destroy
+            _fabushi_host_free_string
+            _fabushi_host_last_error
+            _telegram_app_host_create
+            _telegram_app_host_create_test
+            _telegram_app_host_last_error
+            _telegram_app_host_dispatch
+            _telegram_app_host_dispatch_with_handle
+            _telegram_bridge_register_event_callback
+            _telegram_app_host_free_string
+            _telegram_app_host_destroy
+            _telegram_replay_window_create
+            _telegram_replay_window_check_and_add
+            _telegram_replay_window_destroy
+            _telegram_proto_max_packet_size
+            _mahayana_app_host_create
+            _mahayana_app_host_create_with_storage_passphrase
+            _mahayana_app_host_create_test
+            _mahayana_app_host_last_error
+            _mahayana_app_host_dispatch_with_handle
+            _mahayana_app_host_dispatch
+            _mahayana_app_host_free_string
+            _mahayana_app_host_destroy
+            _mahayana_cloud_agent_trace_rows
+            _mahayana_spreadsheet_parse_file
+          )
+          for lib in build/rust/iphonesimulator/libmahayana_app_host.a build/rust/iphoneos/libmahayana_app_host.a; do
+            test -s "$lib"
+            lipo -info "$lib" | grep -q "arm64"
+            SYMBOLS="$("$LLVM_NM" -gU "$lib")"
+            for sym in "${REQUIRED_SYMBOLS[@]}"; do
+              if ! grep -Eq "[[:space:]]T[[:space:]]+${sym}$" <<< "$SYMBOLS"; then
+                echo "ERROR: Missing global text symbol ${sym} in ${lib}" >&2
+                exit 1
+              fi
+            done
+          done
+
+      - name: Compute staticlib SHA-256 digests
+        run: |
+          set -euo pipefail
+          shasum -a 256 \
+            build/rust/iphonesimulator/libmahayana_app_host.a \
+            build/rust/iphoneos/libmahayana_app_host.a \
+            source/host/include/mahayana_app_host.h | tee build/rust/SHA256SUMS.txt
+          shasum -a 256 -c build/rust/SHA256SUMS.txt
+
+      - name: Upload verified iOS Rust staticlibs
+        uses: actions/upload-artifact@v4
+        with:
+          name: fabushi-release-rust-staticlibs-${{ env.IOS_EXPECTED_HEAD }}
+          path: |
+            build/rust/iphonesimulator/libmahayana_app_host.a
+            build/rust/iphoneos/libmahayana_app_host.a
+            build/rust/SHA256SUMS.txt
+            source/host/include/mahayana_app_host.h
+          retention-days: 14
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Verify upstream authority unchanged at job end
+        if: always()
+        run: python3 scripts/check-desktop-main-ios-architecture.py --authority-only
+
+  package-and-release:
+    name: Build Release Archive, Attempt Signed IPA & Publish GitHub Release
+    needs: [authority-and-lock, rust-ios-staticlibs]
+    runs-on: macos-15
+    timeout-minutes: 90
+    env:
+      IOS_BUNDLE_ID: com.ombhrum.fabushi
+      IOS_BROADCAST_BUNDLE_ID: com.ombhrum.fabushi.broadcast
+      IOS_CERTIFICATE_P12_BASE64: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 }}
+      IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+      IOS_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_PROVISIONING_PROFILE_BASE64 }}
+      IOS_BROADCAST_PROVISIONING_PROFILE_BASE64: ${{ secrets.IOS_BROADCAST_PROVISIONING_PROFILE_BASE64 }}
+      APP_STORE_CONNECT_API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+      APP_STORE_CONNECT_API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+      APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+    steps:
+      - name: Checkout exact release source
+        uses: actions/checkout@v5
+        with:
+          ref: ${{ env.IOS_EXPECTED_HEAD }}
+          fetch-depth: 1
+
+      - name: Verify exact checkout, Xcode 16.4 & upstream authority at start
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$IOS_EXPECTED_HEAD"
+          sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
+          xcodebuild -version
+          swift --version
+          python3 scripts/check-desktop-main-ios-architecture.py --authority-only
+
+      - name: Resolve release tag, marketing version, build number & upstream lock metadata
+        id: meta
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag_name }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re
+          from pathlib import Path
+
+          yml = Path("mobile/ios/project.yml").read_text(encoding="utf-8")
+          ver_m = re.search(r"^\s*MARKETING_VERSION:\s*['\"]?([^'\"\s#]+)", yml, re.M)
+          bld_m = re.search(r"^\s*CURRENT_PROJECT_VERSION:\s*['\"]?([^'\"\s#]+)", yml, re.M)
+          if not ver_m or not bld_m:
+              raise SystemExit("MARKETING_VERSION or CURRENT_PROJECT_VERSION missing in mobile/ios/project.yml")
+          app_version = ver_m.group(1)
+          build_num = bld_m.group(1)
+
+          ref_type = os.environ.get("GITHUB_REF_TYPE", "")
+          ref_name = os.environ.get("GITHUB_REF_NAME", "")
+          input_tag = os.environ.get("INPUT_TAG", "").strip()
+          if ref_type == "tag" and ref_name:
+              tag = ref_name
+          elif input_tag:
+              tag = input_tag
+          else:
+              tag = f"v{app_version}"
+
+          is_prerelease = os.environ.get("INPUT_PRERELEASE", "false").lower() == "true" or ("-" in tag)
+
+          lock = json.loads(Path("manifests/desktop-main-authority.json").read_text(encoding="utf-8"))
+          values = {
+              "RELEASE_TAG": tag,
+              "APP_VERSION": app_version,
+              "RELEASE_BUILD_NUMBER": build_num,
+              "IS_PRERELEASE": "true" if is_prerelease else "false",
+              "UPSTREAM_REPO": lock["repository"],
+              "UPSTREAM_COMMIT": lock["commit"],
+              "UPSTREAM_TREE": lock["rootTreeSha"],
+              "UPSTREAM_TAG": str(lock.get("releaseTag", "")),
+          }
+          with open(os.environ["GITHUB_ENV"], "a", encoding="utf-8") as env_f:
+              for k, v in values.items():
+                  env_f.write(f"{k}={v}\n")
+              env_f.write(f"SOURCE_SHA={os.environ['IOS_EXPECTED_HEAD']}\n")
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out_f:
+              for k, v in values.items():
+                  out_f.write(f"{k.lower()}={v}\n")
+          PY
+
+      - name: Download & verify Rust staticlibs
+        uses: actions/download-artifact@v4
+        with:
+          name: fabushi-release-rust-staticlibs-${{ env.IOS_EXPECTED_HEAD }}
+          path: ${{ runner.temp }}/rust-staticlibs
+
+      - name: Install verified Rust staticlibs
+        shell: bash
+        run: |
+          set -euo pipefail
+          STAGE="${RUNNER_TEMP}/rust-staticlibs"
+          diff -u source/host/include/mahayana_app_host.h "$STAGE/source/host/include/mahayana_app_host.h"
+          mkdir -p build/rust/iphonesimulator build/rust/iphoneos
+          cp "$STAGE/build/rust/iphonesimulator/libmahayana_app_host.a" build/rust/iphonesimulator/libmahayana_app_host.a
+          cp "$STAGE/build/rust/iphoneos/libmahayana_app_host.a" build/rust/iphoneos/libmahayana_app_host.a
+          cp "$STAGE/build/rust/SHA256SUMS.txt" build/rust/SHA256SUMS.txt
+          shasum -a 256 -c build/rust/SHA256SUMS.txt
+
+      - name: Install XcodeGen & cache SwiftPM packages
+        run: |
+          set -euo pipefail
+          command -v xcodegen >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
+          xcodegen --version
+
+      - name: Cache SwiftPM source packages
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/SourcePackages
+          key: macos15-spm-${{ hashFiles('mobile/ios/project.yml') }}
+          restore-keys: |
+            macos15-spm-
+
+      - name: Generate Fabushi.xcodeproj
+        working-directory: mobile/ios
+        run: xcodegen generate
+
+      - name: Build verified unsigned Release arm64 xcarchive
+        working-directory: mobile/ios
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT_DIR="${RUNNER_TEMP}/release-assets"
+          mkdir -p "$OUT_DIR"
+          ARCHIVE="${RUNNER_TEMP}/Fabushi-unsigned.xcarchive"
+          rm -rf "$ARCHIVE"
+          xcodebuild archive \
+            -project Fabushi.xcodeproj \
+            -scheme Fabushi \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath "${RUNNER_TEMP}/FabushiReleaseUnsignedDerivedData" \
+            -clonedSourcePackagesDirPath "${RUNNER_TEMP}/SourcePackages" \
+            -archivePath "$ARCHIVE" \
+            MARKETING_VERSION="$APP_VERSION" \
+            CURRENT_PROJECT_VERSION="$RELEASE_BUILD_NUMBER" \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            FABUSHI_USE_PREBUILT_RUST_HOST=1 \
+            2>&1 | tee "$OUT_DIR/xcodebuild-unsigned-archive.log"
+
+          APP="$ARCHIVE/Products/Applications/Fabushi.app"
+          APPEX="$APP/PlugIns/FabushiBroadcastUpload.appex"
+          test -d "$APP" && test -x "$APP/Fabushi"
+          test -d "$APPEX" && test -x "$APPEX/FabushiBroadcastUpload"
+          lipo -info "$APP/Fabushi" | grep -q "arm64"
+          lipo -info "$APPEX/FabushiBroadcastUpload" | grep -q "arm64"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$APP/Info.plist")" = "17.0"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :MinimumOSVersion' "$APPEX/Info.plist")" = "17.0"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :NSAppTransportSecurity:NSAllowsArbitraryLoads' "$APP/Info.plist")" = "false"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :NSAppTransportSecurity:NSAllowsLocalNetworking' "$APP/Info.plist")" = "true"
+          for bin in "$APP/Fabushi" "$APPEX/FabushiBroadcastUpload"; do
+            DEPS="$(otool -L "$bin" | tail -n +2)"
+            test -n "$DEPS"
+            if grep -Eq "libmahayana_app_host\.dylib|/Users/|/opt/homebrew" <<< "$DEPS"; then
+              echo "ERROR: Forbidden dynamic library reference in $bin" >&2
+              exit 1
+            fi
+          done
+
+          ZIP_NAME="Fabushi-${APP_VERSION}-${RELEASE_BUILD_NUMBER}-unsigned.xcarchive.zip"
+          ditto -c -k --sequesterRsrc --keepParent "$ARCHIVE" "$OUT_DIR/$ZIP_NAME"
+          echo "UNSIGNED_ARCHIVE_FILE=$ZIP_NAME" >> "$GITHUB_ENV"
+
+      - name: Attempt signed Release IPA export (best-effort, honest blocker reporting)
+        id: signed
+        shell: bash
+        env:
+          KEYCHAIN_PASSWORD: ${{ github.run_id }}-${{ github.run_attempt }}-ios-release
+          UPLOAD_TESTFLIGHT: ${{ inputs.upload_testflight || false }}
+        run: |
+          set -euo pipefail
+          OUT_DIR="${RUNNER_TEMP}/release-assets"
+          STATUS_FILE="$OUT_DIR/SIGNING_STATUS.txt"
+          mkdir -p "$OUT_DIR"
+
+          missing=()
+          for name in \
+            IOS_CERTIFICATE_P12_BASE64 \
+            IOS_CERTIFICATE_PASSWORD \
+            IOS_PROVISIONING_PROFILE_BASE64 \
+            APP_STORE_CONNECT_API_KEY_ID \
+            APP_STORE_CONNECT_API_ISSUER_ID \
+            APP_STORE_CONNECT_API_KEY_BASE64
+          do
+            if [ -z "${!name:-}" ]; then missing+=("$name"); fi
+          done
+
+          if [ "${#missing[@]}" -ne 0 ]; then
+            {
+              echo "signed_ipa_status=skipped_missing_secrets"
+              echo "testflight_status=not_attempted"
+              echo "missing_secrets=${missing[*]}"
+            } > "$STATUS_FILE"
+            echo "signed_ipa_status=skipped_missing_secrets" >> "$GITHUB_OUTPUT"
+            echo "testflight_status=not_attempted" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          cert="$RUNNER_TEMP/ios-distribution.p12"
+          profile="$RUNNER_TEMP/Fabushi.mobileprovision"
+          profile_plist="$RUNNER_TEMP/Fabushi-profile.plist"
+          keychain="$RUNNER_TEMP/fabushi-ios-release-signing.keychain-db"
+          api_key_path="$RUNNER_TEMP/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8"
+          echo "SIGNING_KEYCHAIN=$keychain" >> "$GITHUB_ENV"
+          echo "ASC_API_KEY_PATH=$api_key_path" >> "$GITHUB_ENV"
+
+          set +e
+          (
+            set -euo pipefail
+            printf '%s' "$IOS_CERTIFICATE_P12_BASE64" | base64 --decode > "$cert"
+            printf '%s' "$IOS_PROVISIONING_PROFILE_BASE64" | base64 --decode > "$profile"
+            printf '%s' "$APP_STORE_CONNECT_API_KEY_BASE64" | base64 --decode > "$api_key_path"
+            chmod 600 "$api_key_path"
+
+            security create-keychain -p "$KEYCHAIN_PASSWORD" "$keychain"
+            security set-keychain-settings -lut 21600 "$keychain"
+            security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$keychain"
+            security import "$cert" -P "$IOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$keychain" >/dev/null
+            security list-keychains -d user -s "$keychain" login.keychain-db
+            security default-keychain -s "$keychain"
+
+            security cms -D -i "$profile" > "$profile_plist"
+            profile_uuid="$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$profile_plist")"
+            profile_name="$(/usr/libexec/PlistBuddy -c 'Print :Name' "$profile_plist")"
+            team_id="$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$profile_plist")"
+            profile_app_id="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$profile_plist")"
+            test "${profile_app_id#${team_id}.}" = "$IOS_BUNDLE_ID"
+
+            mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+            cp "$profile" "$HOME/Library/MobileDevice/Provisioning Profiles/$profile_uuid.mobileprovision"
+            signing_identity="$(security find-identity -v -p codesigning "$keychain" | awk -F '"' '/Apple Distribution|iPhone Distribution/ {print $2; exit}')"
+            test -n "$signing_identity"
+
+            SIGNED_ARCHIVE="${RUNNER_TEMP}/Fabushi-signed.xcarchive"
+            rm -rf "$SIGNED_ARCHIVE" "$RUNNER_TEMP/ios-release-export"
+            export_options="$RUNNER_TEMP/ReleaseExportOptions.plist"
+
+            if [ -n "${IOS_BROADCAST_PROVISIONING_PROFILE_BASE64:-}" ]; then
+              b_profile="$RUNNER_TEMP/FabushiBroadcastUpload.mobileprovision"
+              b_plist="$RUNNER_TEMP/FabushiBroadcastUpload-profile.plist"
+              printf '%s' "$IOS_BROADCAST_PROVISIONING_PROFILE_BASE64" | base64 --decode > "$b_profile"
+              security cms -D -i "$b_profile" > "$b_plist"
+              b_uuid="$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$b_plist")"
+              b_name="$(/usr/libexec/PlistBuddy -c 'Print :Name' "$b_plist")"
+              b_team="$(/usr/libexec/PlistBuddy -c 'Print :TeamIdentifier:0' "$b_plist")"
+              b_app_id="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$b_plist")"
+              test "$b_team" = "$team_id"
+              test "${b_app_id#${b_team}.}" = "$IOS_BROADCAST_BUNDLE_ID"
+              cp "$b_profile" "$HOME/Library/MobileDevice/Provisioning Profiles/$b_uuid.mobileprovision"
+
+              (
+                cd mobile/ios
+                xcodebuild archive \
+                  -project Fabushi.xcodeproj \
+                  -scheme Fabushi \
+                  -configuration Release \
+                  -sdk iphoneos \
+                  -destination 'generic/platform=iOS' \
+                  -derivedDataPath "${RUNNER_TEMP}/FabushiReleaseSignedDerivedData" \
+                  -clonedSourcePackagesDirPath "${RUNNER_TEMP}/SourcePackages" \
+                  -archivePath "$SIGNED_ARCHIVE" \
+                  DEVELOPMENT_TEAM="$team_id" \
+                  CODE_SIGN_STYLE=Manual \
+                  CODE_SIGN_IDENTITY="$signing_identity" \
+                  FABUSHI_APP_PROVISIONING_PROFILE="$profile_name" \
+                  FABUSHI_BROADCAST_PROVISIONING_PROFILE="$b_name" \
+                  MARKETING_VERSION="$APP_VERSION" \
+                  CURRENT_PROJECT_VERSION="$RELEASE_BUILD_NUMBER" \
+                  FABUSHI_USE_PREBUILT_RUST_HOST=1
+              )
+              cat > "$export_options" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>destination</key><string>export</string>
+            <key>method</key><string>app-store-connect</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>teamID</key><string>${team_id}</string>
+            <key>stripSwiftSymbols</key><true/>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>${IOS_BUNDLE_ID}</key><string>${profile_name}</string>
+              <key>${IOS_BROADCAST_BUNDLE_ID}</key><string>${b_name}</string>
+            </dict>
+          </dict></plist>
+          PLIST
+              xcodebuild -exportArchive \
+                -archivePath "$SIGNED_ARCHIVE" \
+                -exportPath "$RUNNER_TEMP/ios-release-export" \
+                -exportOptionsPlist "$export_options"
+              echo "manual-dual" > "$RUNNER_TEMP/signing-mode.txt"
+            else
+              (
+                cd mobile/ios
+                xcodebuild archive \
+                  -project Fabushi.xcodeproj \
+                  -scheme Fabushi \
+                  -configuration Release \
+                  -sdk iphoneos \
+                  -destination 'generic/platform=iOS' \
+                  -derivedDataPath "${RUNNER_TEMP}/FabushiReleaseSignedDerivedData" \
+                  -clonedSourcePackagesDirPath "${RUNNER_TEMP}/SourcePackages" \
+                  -archivePath "$SIGNED_ARCHIVE" \
+                  -allowProvisioningUpdates \
+                  -authenticationKeyPath "$api_key_path" \
+                  -authenticationKeyID "$APP_STORE_CONNECT_API_KEY_ID" \
+                  -authenticationKeyIssuerID "$APP_STORE_CONNECT_API_ISSUER_ID" \
+                  DEVELOPMENT_TEAM="$team_id" \
+                  CODE_SIGN_STYLE=Automatic \
+                  MARKETING_VERSION="$APP_VERSION" \
+                  CURRENT_PROJECT_VERSION="$RELEASE_BUILD_NUMBER" \
+                  FABUSHI_USE_PREBUILT_RUST_HOST=1
+              )
+              cat > "$export_options" <<PLIST
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0"><dict>
+            <key>destination</key><string>export</string>
+            <key>method</key><string>app-store-connect</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>teamID</key><string>${team_id}</string>
+            <key>stripSwiftSymbols</key><true/>
+          </dict></plist>
+          PLIST
+              xcodebuild -exportArchive \
+                -archivePath "$SIGNED_ARCHIVE" \
+                -exportPath "$RUNNER_TEMP/ios-release-export" \
+                -exportOptionsPlist "$export_options" \
+                -allowProvisioningUpdates \
+                -authenticationKeyPath "$api_key_path" \
+                -authenticationKeyID "$APP_STORE_CONNECT_API_KEY_ID" \
+                -authenticationKeyIssuerID "$APP_STORE_CONNECT_API_ISSUER_ID"
+              echo "automatic-asc-api" > "$RUNNER_TEMP/signing-mode.txt"
+            fi
+          ) > "$OUT_DIR/signed-export.log" 2>&1
+          sign_rc=$?
+          set -e
+
+          if [ "$sign_rc" -eq 0 ]; then
+            ipa="$(find "$RUNNER_TEMP/ios-release-export" -type f -name '*.ipa' -print | sort | head -n 1)"
+            if [ -n "$ipa" ] && [ -s "$ipa" ]; then
+              IPA_NAME="Fabushi-${APP_VERSION}-${RELEASE_BUILD_NUMBER}-ios.ipa"
+              cp "$ipa" "$OUT_DIR/$IPA_NAME"
+              mode_used="$(cat "$RUNNER_TEMP/signing-mode.txt" 2>/dev/null || echo unknown)"
+              tf_status="not_requested"
+              if [ "$UPLOAD_TESTFLIGHT" = "true" ]; then
+                set +e
+                APP_STORE_PLATFORM=ios \
+                APP_STORE_PACKAGE="$OUT_DIR/$IPA_NAME" \
+                APP_STORE_STATUS_FILE="$OUT_DIR/IOS_TESTFLIGHT_UPLOAD_STATUS.txt" \
+                bash .github/scripts/upload-app-store-connect.sh
+                up_rc=$?
+                if [ "$up_rc" -eq 0 ]; then
+                  APP_STORE_STATUS_FILE="$OUT_DIR/IOS_TESTFLIGHT_PROCESSING_STATUS.txt" \
+                  APP_STORE_WAIT_SECONDS=2700 \
+                  APP_STORE_POLL_SECONDS=30 \
+                  python3 .github/scripts/wait-app-store-build.py
+                  wait_rc=$?
+                  if [ "$wait_rc" -eq 0 ]; then
+                    tf_status="ready_for_beta_testing"
+                  else
+                    tf_status="uploaded_processing_blocked"
+                  fi
+                else
+                  tf_status="upload_failed"
+                fi
+                set -e
+              fi
+              {
+                echo "signed_ipa_status=succeeded"
+                echo "signing_mode=$mode_used"
+                echo "ipa_file=$IPA_NAME"
+                echo "testflight_status=$tf_status"
+              } > "$STATUS_FILE"
+              echo "signed_ipa_status=succeeded" >> "$GITHUB_OUTPUT"
+              echo "signing_mode=$mode_used" >> "$GITHUB_OUTPUT"
+              echo "testflight_status=$tf_status" >> "$GITHUB_OUTPUT"
+              echo "SIGNED_IPA_FILE=$IPA_NAME" >> "$GITHUB_ENV"
+              exit 0
+            fi
+          fi
+
+          {
+            echo "signed_ipa_status=blocked"
+            echo "signing_exit_code=$sign_rc"
+            echo "testflight_status=blocked_unsigned"
+            echo "remediation=Provide IOS_BROADCAST_PROVISIONING_PROFILE_BASE64 for com.ombhrum.fabushi.broadcast (Mode A) or grant App Manager/Admin role to the App Store Connect API Key (Mode B)."
+          } > "$STATUS_FILE"
+          echo "signed_ipa_status=blocked" >> "$GITHUB_OUTPUT"
+          echo "signing_mode=blocked" >> "$GITHUB_OUTPUT"
+          echo "testflight_status=blocked_unsigned" >> "$GITHUB_OUTPUT"
+          echo "Signed IPA export did not complete (exit $sign_rc); recorded honest blocker in SIGNING_STATUS.txt and continuing with verified unsigned Release xcarchive."
+
+      - name: Compute combined SHA256SUMS.txt & upload release Actions artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT_DIR="${RUNNER_TEMP}/release-assets"
+          cd "$OUT_DIR"
+          ASSETS=("$UNSIGNED_ARCHIVE_FILE" "SIGNING_STATUS.txt")
+          if [ -n "${SIGNED_IPA_FILE:-}" ] && [ -f "$SIGNED_IPA_FILE" ]; then
+            ASSETS+=("$SIGNED_IPA_FILE")
+          fi
+          cp "${GITHUB_WORKSPACE}/build/rust/SHA256SUMS.txt" "$OUT_DIR/RUST_STATICLIBS_SHA256SUMS.txt"
+          ASSETS+=("RUST_STATICLIBS_SHA256SUMS.txt")
+          shasum -a 256 "${ASSETS[@]}" | tee SHA256SUMS.txt
+          shasum -a 256 -c SHA256SUMS.txt
+
+      - name: Upload release bundle Actions artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fabushi-ios-release-${{ steps.meta.outputs.release_tag }}-${{ env.IOS_EXPECTED_HEAD }}
+          path: ${{ runner.temp }}/release-assets/
+          retention-days: 30
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Publish or update GitHub Release
+        shell: bash
+        run: |
+          set -euo pipefail
+          OUT_DIR="${RUNNER_TEMP}/release-assets"
+          NOTES_FILE="${RUNNER_TEMP}/release-notes.md"
+          RUN_URL="https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+
+          cat > "$NOTES_FILE" <<EOF
+          # Fabushi iOS ${RELEASE_TAG}
+
+          - **iOS Source Commit**: \`${IOS_EXPECTED_HEAD}\`
+          - **App Identity**: \`com.ombhrum.fabushi\` (embedded \`com.ombhrum.fabushi.broadcast\`) — \`MARKETING_VERSION ${APP_VERSION}\` (build \`${RELEASE_BUILD_NUMBER}\`)
+          - **Upstream Authority Baseline**: \`${UPSTREAM_REPO}@${UPSTREAM_COMMIT}\` (\`${UPSTREAM_TAG}\`, root tree \`${UPSTREAM_TREE}\`)
+          - **GitHub Actions Build Proof**: ${RUN_URL}
+          - **Signed IPA Status**: \`${{ steps.signed.outputs.signed_ipa_status }}\` (mode: \`${{ steps.signed.outputs.signing_mode || 'n/a' }}\`)
+          - **TestFlight Status**: \`${{ steps.signed.outputs.testflight_status }}\`
+
+          ## Artifacts & SHA-256 Checksums
+          \`\`\`
+          $(cat "$OUT_DIR/SHA256SUMS.txt")
+          \`\`\`
+          EOF
+
+          UPLOAD_FILES=(
+            "$OUT_DIR/$UNSIGNED_ARCHIVE_FILE"
+            "$OUT_DIR/SHA256SUMS.txt"
+            "$OUT_DIR/RUST_STATICLIBS_SHA256SUMS.txt"
+            "$OUT_DIR/SIGNING_STATUS.txt"
+          )
+          if [ -n "${SIGNED_IPA_FILE:-}" ] && [ -f "$OUT_DIR/$SIGNED_IPA_FILE" ]; then
+            UPLOAD_FILES+=("$OUT_DIR/$SIGNED_IPA_FILE")
+          fi
+
+          if gh release view "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" "${UPLOAD_FILES[@]}" --clobber
+            gh release edit "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" --title "Fabushi iOS ${RELEASE_TAG}" --notes-file "$NOTES_FILE"
+          elif [ "$IS_PRERELEASE" = "true" ]; then
+            gh release create "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" \
+              "${UPLOAD_FILES[@]}" \
+              --target "$IOS_EXPECTED_HEAD" \
+              --title "Fabushi iOS ${RELEASE_TAG}" \
+              --notes-file "$NOTES_FILE" \
+              --prerelease
+          else
+            gh release create "$RELEASE_TAG" -R "$GITHUB_REPOSITORY" \
+              "${UPLOAD_FILES[@]}" \
+              --target "$IOS_EXPECTED_HEAD" \
+              --title "Fabushi iOS ${RELEASE_TAG}" \
+              --notes-file "$NOTES_FILE"
+          fi
+
+      - name: Clean up ephemeral signing keychain and API key
+        if: always()
+        shell: bash
+        run: |
+          set +e
+          [ -n "${SIGNING_KEYCHAIN:-}" ] && security delete-keychain "$SIGNING_KEYCHAIN" 2>/dev/null || true
+          [ -n "${ASC_API_KEY_PATH:-}" ] && rm -f "$ASC_API_KEY_PATH" || true
+          rm -f "$RUNNER_TEMP/ios-distribution.p12" "$RUNNER_TEMP/Fabushi.mobileprovision" "$RUNNER_TEMP/FabushiBroadcastUpload.mobileprovision" || true
+
+      - name: Verify upstream authority unchanged at job end
+        if: always()
+        run: python3 scripts/check-desktop-main-ios-architecture.py --authority-only

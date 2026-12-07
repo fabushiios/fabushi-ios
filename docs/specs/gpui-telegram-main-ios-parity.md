@@ -1,14 +1,15 @@
 # Fabushi Desktop main (`bhrumom/gpui-telegram`) -> Fabushi iOS Native Product Parity Specification
 
-Status: active
+Status: superseded
+Superseded By: docs/specs/gpui-fabushi-main-ios-parity.md
 Spec ID: IOS-GPUI-TELEGRAM-MAIN-001
 Revision: 7
-Updated: 2026-11-25
+Updated: 2026-12-07
 Target Repository: fabushiios/fabushi-ios (historical redirects: fabushi-ios/fabushi-ios, bhrumom/fabushi-ios)
-Target Release: Fabushi v1.6.15 (`MARKETING_VERSION: 1.6.15`, `CURRENT_PROJECT_VERSION: 35`)
-Canonical Policy: this file, `AGENTS.md`, `manifests/desktop-main-authority.json`
+Historical Baseline Release: Fabushi v1.6.15 (`MARKETING_VERSION: 1.6.15`, `CURRENT_PROJECT_VERSION: 35`)
+Active Canonical Policy: `docs/specs/gpui-fabushi-main-ios-parity.md`, `AGENTS.md`, `manifests/desktop-main-authority.json`
 Superseded Specs: `docs/specs/fabushi-desktop-main-ios-parity.md`, `docs/specs/fabushi-desktop-pr20-ios-architecture-parity.md`
-Historical Lineage: `bhrumom/fabushi-desktop@78d076cb8cc7d1ec157974cb9e91df9f599f0a71` (absorbed into `bhrumom/gpui-telegram/inherited/`)
+Historical Lineage: `bhrumom/fabushi-desktop@78d076cb8cc7d1ec157974cb9e91df9f599f0a71` (absorbed into `bhrumom/gpui-fabushi/inherited/`)
 
 ---
 

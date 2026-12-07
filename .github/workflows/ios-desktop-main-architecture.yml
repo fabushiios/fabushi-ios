@@ -5,6 +5,7 @@ on:
     branches:
       - main
       - "feat/**"
+      - "fix/**"
   pull_request:
     branches:
       - main
@@ -53,7 +54,7 @@ jobs:
           import json
           from pathlib import Path
           lock = json.loads(Path("manifests/desktop-main-authority.json").read_text(encoding="utf-8"))
-          assert lock["repository"] == "bhrumom/gpui-telegram" and lock["branch"] == "main", lock
+          assert lock["repository"] == "bhrumom/gpui-fabushi" and lock["branch"] == "main", lock
           pin_mode = lock.get("authorityPinMode", "live-main")
           assert pin_mode in {"live-main", "fixed-baseline"}, lock
           print("sha=" + lock["commit"])
@@ -64,7 +65,7 @@ jobs:
       - name: Checkout exact Desktop main snapshot (source-only evidence)
         uses: actions/checkout@v5
         with:
-          repository: bhrumom/gpui-telegram
+          repository: bhrumom/gpui-fabushi
           ref: ${{ steps.desktop-main-lock.outputs.sha }}
           path: desktop-main-source
           fetch-depth: 1

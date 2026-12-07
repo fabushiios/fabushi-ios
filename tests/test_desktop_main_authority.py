@@ -18,17 +18,22 @@ spec.loader.exec_module(validator)
 
 
 def make_valid_v3_lock(file_ledger_mode="current-main-complete"):
+    vendored = ["gpui_telegram_core"]
+    shared = ["gpui_telegram_common"]
+    pending = []
+    excluded = sorted(validator.EXCLUDED_DESKTOP_CRATES)
+    selected_count = len(vendored) + len(shared) + len(pending) + len(excluded)
     return {
         "schemaVersion": 3,
         "authorityMode": "live-main",
-        "repository": "bhrumom/gpui-telegram",
+        "repository": "bhrumom/gpui-fabushi",
         "branch": "main",
         "commit": "a" * 40,
         "rootTreeSha": "b" * 40,
         "typoNote": {
             "requestedSlug": "bhrunom/gpui-telegram",
             "status": "http-404-verified-typo",
-            "resolvedSlug": "bhrumom/gpui-telegram",
+            "resolvedSlug": "bhrumom/gpui-fabushi",
         },
         "legacyLineage": {
             "repository": "bhrumom/fabushi-desktop",
@@ -39,17 +44,20 @@ def make_valid_v3_lock(file_ledger_mode="current-main-complete"):
             "lastInventoriedSelectedCount": 2,
             "lastInventoriedFullTrackedCount": 5,
         },
-        "vendoredCoreCrates": ["gpui_telegram_core"],
-        "vendoredSharedSourceDirs": ["gpui_telegram_common"],
-        "excludedDesktopCrates": sorted(validator.EXCLUDED_DESKTOP_CRATES),
+        "vendoredCoreCrates": vendored,
+        "vendoredSharedSourceDirs": shared,
+        "retainedLegacyMobileCrates": [],
+        "retainedLegacySharedDirs": [],
+        "pendingUpstreamMobileCrates": pending,
+        "excludedDesktopCrates": excluded,
         "forbiddenMobileWorkspaceDeps": sorted(validator.FORBIDDEN_MOBILE_DEPS),
         "inventory": {
             "fileLedgerMode": file_ledger_mode,
             "selectedRoots": ["crates/**"],
             "inheritedRoots": ["inherited/**"],
-            "selectedFileCount": 8,
+            "selectedFileCount": selected_count,
             "inheritedFileCount": 1,
-            "fullTrackedCount": 10,
+            "fullTrackedCount": selected_count + 2,
             "gitlinkCount": 0,
             "nonselectedCount": 2,
             "treeTruncated": False,
@@ -73,6 +81,7 @@ def make_base_tree_and_lock(file_ledger_mode="legacy-predecessor-archived"):
     crate_names = (
         lock["vendoredCoreCrates"]
         + lock["vendoredSharedSourceDirs"]
+        + lock.get("pendingUpstreamMobileCrates", [])
         + lock["excludedDesktopCrates"]
     )
     base_tree = {
@@ -82,6 +91,9 @@ def make_base_tree_and_lock(file_ledger_mode="legacy-predecessor-archived"):
     base_tree["inherited/host/src/lib.rs"] = ("100644", "blob", "b" * 40, 10)
     base_tree["README.md"] = ("100644", "blob", "c" * 40, 10)
     crates_blobs = {k: v for k, v in base_tree.items() if k.startswith("crates/")}
+    lock["inventory"]["selectedFileCount"] = len(crates_blobs)
+    lock["inventory"]["fullTrackedCount"] = len(base_tree)
+    lock["inventory"]["nonselectedCount"] = len(base_tree) - len(crates_blobs)
     lock["inventory"]["fullTreeSha256"] = validator.tree_digest(base_tree)
     lock["inventory"]["selectedTreeSha256"] = validator.tree_digest(crates_blobs)
     return base_tree, lock
@@ -134,7 +146,12 @@ class DesktopMainAuthorityTests(unittest.TestCase):
         self.assertTrue(any("impacted" in e for e in errors), errors)
 
     def test_wrong_upstream_repo_or_typo_slug_rejected(self):
-        for bad_repo in ("bhrunom/gpui-telegram", "bhrum/gpui-telegram", "bhrumom/fabushi-desktop"):
+        for bad_repo in (
+            "bhrunom/gpui-telegram",
+            "bhrum/gpui-telegram",
+            "bhrumom/gpui-telegram",
+            "bhrumom/fabushi-desktop",
+        ):
             errors = []
             data = make_valid_v3_lock(file_ledger_mode="legacy-predecessor-archived")
             data["repository"] = bad_repo
@@ -151,7 +168,7 @@ class DesktopMainAuthorityTests(unittest.TestCase):
             ld = {"source": mf["authority"], "rowCount": 2}
             validator.verify_snapshot(data, mf, ld, errors)
             self.assertTrue(
-                any("typo or historical repository" in e or "bhrumom/gpui-telegram@main" in e for e in errors),
+                any("typo or historical repository" in e or "bhrumom/gpui-fabushi@main" in e for e in errors),
                 (bad_repo, errors),
             )
 
@@ -162,7 +179,7 @@ class DesktopMainAuthorityTests(unittest.TestCase):
             return {"sha": tree_sha, "truncated": True, "tree": []}
 
         with self.assertRaises(ValueError) as ctx:
-            validator.github_api_tree("bhrumom/gpui-telegram", tree_sha, fetch_json=fake_fetch)
+            validator.github_api_tree("bhrumom/gpui-fabushi", tree_sha, fetch_json=fake_fetch)
         self.assertIn("truncated", str(ctx.exception))
 
     def test_non_zero_gitlinks_or_blob_count_drift_rejected(self):
@@ -1264,6 +1281,110 @@ class DesktopMainAuthorityTests(unittest.TestCase):
                 rc = validator.run()
             self.assertEqual(rc, 1, (pin_mode, buf.getvalue()))
             self.assertIn("STALE Desktop main lock", buf.getvalue())
+
+    def test_pending_upstream_and_retained_legacy_crates_accounting_and_complete_gate(self):
+        lock = make_valid_v3_lock(file_ledger_mode="legacy-predecessor-archived")
+        lock["vendoredSharedSourceDirs"] = []
+        lock["pendingUpstreamMobileCrates"] = ["fabushi_harness", "opencode_core"]
+        lock["retainedLegacyMobileCrates"] = ["magpie_gateway"]
+        lock["retainedLegacySharedDirs"] = ["gpui_telegram_common"]
+
+        crate_names = (
+            lock["vendoredCoreCrates"]
+            + lock["pendingUpstreamMobileCrates"]
+            + lock["excludedDesktopCrates"]
+        )
+        base_tree = {
+            f"crates/{name}/src/lib.rs": ("100644", "blob", "a" * 40, 10)
+            for name in crate_names
+        }
+        base_tree["inherited/host/src/lib.rs"] = ("100644", "blob", "b" * 40, 10)
+        base_tree["README.md"] = ("100644", "blob", "c" * 40, 10)
+        crates_blobs = {k: v for k, v in base_tree.items() if k.startswith("crates/")}
+        lock["inventory"]["selectedFileCount"] = len(crates_blobs)
+        lock["inventory"]["fullTrackedCount"] = len(base_tree)
+        lock["inventory"]["nonselectedCount"] = len(base_tree) - len(crates_blobs)
+        lock["inventory"]["fullTreeSha256"] = validator.tree_digest(base_tree)
+        lock["inventory"]["selectedTreeSha256"] = validator.tree_digest(crates_blobs)
+
+        # 1. Exact disjoint accounting passes verify_tree_entries and verify_snapshot
+        tree_errs = []
+        validator.verify_tree_entries(base_tree, lock, tree_errs, actual_head=lock["commit"], actual_tree=lock["rootTreeSha"])
+        self.assertEqual(tree_errs, [])
+
+        fake_mf = {
+            "authority": {
+                "repository": "bhrumom/fabushi-desktop",
+                "branch": "main",
+                "commit": "3" * 40,
+                "tree": "4" * 40,
+                "mode": "live-main",
+            },
+            "fileCount": 2,
+        }
+        fake_ld = {"source": fake_mf["authority"], "rowCount": 2}
+        snap_errs = []
+        validator.verify_snapshot(lock, fake_mf, fake_ld, snap_errs)
+        self.assertEqual(snap_errs, [])
+
+        # 2. Overlap between any of the 6 crate/dir sets fails closed
+        bad_overlap = copy.deepcopy(lock)
+        bad_overlap["pendingUpstreamMobileCrates"].append("fabushi_app")
+        overlap_errs = []
+        validator.verify_snapshot(bad_overlap, fake_mf, fake_ld, overlap_errs)
+        self.assertTrue(any("overlap" in e for e in overlap_errs), overlap_errs)
+
+        bad_retained_overlap = copy.deepcopy(lock)
+        bad_retained_overlap["retainedLegacySharedDirs"].append("magpie_gateway")
+        retained_overlap_errs = []
+        validator.verify_snapshot(bad_retained_overlap, fake_mf, fake_ld, retained_overlap_errs)
+        self.assertTrue(any("overlap" in e for e in retained_overlap_errs), retained_overlap_errs)
+
+        # 3. verify_desktop_core_workspace requires vendored + retained legacy crates/dirs, NOT pending crates
+        with tempfile.TemporaryDirectory() as tmp:
+            core_root = pathlib.Path(tmp) / "desktop_core"
+            for name in ("gpui_telegram_core", "magpie_gateway"):
+                (core_root / f"crates/{name}").mkdir(parents=True)
+                (core_root / f"crates/{name}/Cargo.toml").write_text(
+                    f'[package]\nname = "{name}"\nversion = "2.0.0"\n', encoding="utf-8"
+                )
+            (core_root / "crates/gpui_telegram_common").mkdir(parents=True)
+            (core_root / "Cargo.toml").write_text(
+                '[workspace]\n'
+                'members = ["crates/gpui_telegram_core", "crates/magpie_gateway"]\n'
+                '[workspace.package]\n'
+                'edition = "2024"\n'
+                '[profile.dev]\n'
+                'debug = 0\n'
+                'incremental = false\n'
+                '[profile.test]\n'
+                'debug = 0\n'
+                'incremental = false\n',
+                encoding="utf-8",
+            )
+            ws_errs = []
+            validator.verify_desktop_core_workspace(core_root, lock, ws_errs)
+            self.assertEqual(ws_errs, [])
+
+        # 4. --complete mode fails closed while pending/retained crates or retained shared dirs remain
+        real_lock = validator.document(validator.LOCK)
+        real_mf = validator.document(validator.MANIFEST_INDEX)
+        real_ld = validator.document(validator.LEDGER_INDEX)
+        complete_errs = []
+        complete_warns = []
+        validator.verify_files(real_lock, real_mf, real_ld, complete_errs, complete_warns, True, None)
+        self.assertTrue(
+            any("pendingUpstreamMobileCrates" in e for e in complete_errs),
+            complete_errs,
+        )
+        self.assertTrue(
+            any("retainedLegacyMobileCrates" in e for e in complete_errs),
+            complete_errs,
+        )
+        self.assertTrue(
+            any("retainedLegacySharedDirs" in e for e in complete_errs),
+            complete_errs,
+        )
 
 
 if __name__ == "__main__":

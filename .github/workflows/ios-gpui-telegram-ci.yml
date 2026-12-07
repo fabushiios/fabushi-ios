@@ -1,17 +1,18 @@
-name: iOS GPUI-Telegram CI
+name: iOS GPUI-Fabushi CI
 
 on:
   push:
     branches:
       - main
       - "feat/**"
+      - "fix/**"
   pull_request:
     branches:
       - main
   workflow_dispatch:
 
 concurrency:
-  group: ios-gpui-telegram-ci-${{ github.event.pull_request.number || github.ref_name }}
+  group: ios-gpui-fabushi-ci-${{ github.event.pull_request.number || github.ref_name }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
@@ -51,7 +52,7 @@ jobs:
           git show -s --format='source_sha=%H source_tree=%T' HEAD
           python3 scripts/check-desktop-main-ios-architecture.py --authority-only
 
-      - name: Resolve canonical bhrumom/gpui-telegram@main lock
+      - name: Resolve canonical bhrumom/gpui-fabushi@main lock
         id: desktop-main-lock
         shell: bash
         run: |
@@ -60,7 +61,7 @@ jobs:
           import json
           from pathlib import Path
           lock = json.loads(Path("manifests/desktop-main-authority.json").read_text(encoding="utf-8"))
-          assert lock["repository"] == "bhrumom/gpui-telegram" and lock["branch"] == "main", lock
+          assert lock["repository"] == "bhrumom/gpui-fabushi" and lock["branch"] == "main", lock
           pin_mode = lock.get("authorityPinMode", "live-main")
           assert pin_mode in {"live-main", "fixed-baseline"}, lock
           print("sha=" + lock["commit"])
@@ -68,10 +69,10 @@ jobs:
           print("pin_mode=" + pin_mode)
           PY
 
-      - name: Checkout exact bhrumom/gpui-telegram@main snapshot
+      - name: Checkout exact bhrumom/gpui-fabushi@main snapshot
         uses: actions/checkout@v5
         with:
-          repository: bhrumom/gpui-telegram
+          repository: bhrumom/gpui-fabushi
           ref: ${{ steps.desktop-main-lock.outputs.sha }}
           path: desktop-main-source
           fetch-depth: 1
@@ -312,7 +313,7 @@ jobs:
       - name: Verify zero forbidden desktop/EGL crates in iOS dependency trees
         run: |
           set -euo pipefail
-          FORBIDDEN_RE='^(gpui|khronos[-_]egl|openssl[-_]sys|xcap|keyring|webrtc|enigo|uiautomation|gpui[-_]telegram[-_]desktop|gpui[-_]telegram[-_]server|gpui[-_]telegram[-_]cli|fabushi[-_]remote[-_]daemon|fabushi[-_]miniapp[-_]wasm|gpui[-_]telegram[-_]test[-_]harness) '
+          FORBIDDEN_RE='^(gpui|khronos[-_]egl|openssl[-_]sys|xcap|keyring|webrtc|enigo|uiautomation|fabushi[-_]app|fabushi[-_]cli[-_]shim|orca[-_]ide|gpui[-_]telegram[-_]desktop|gpui[-_]telegram[-_]server|gpui[-_]telegram[-_]cli|fabushi[-_]remote[-_]daemon|fabushi[-_]miniapp[-_]wasm|gpui[-_]telegram[-_]test[-_]harness) '
           for target in aarch64-apple-ios-sim aarch64-apple-ios; do
             echo "=== Auditing workspace cargo tree for $target ==="
             TREE="$(cargo tree --color never --manifest-path source/desktop_core/Cargo.toml --workspace --target "$target" --prefix none)"
@@ -505,7 +506,7 @@ jobs:
       - name: Audit source/host iOS dependency trees (zero forbidden crates)
         run: |
           set -euo pipefail
-          FORBIDDEN_RE='^(gpui|khronos[-_]egl|openssl[-_]sys|xcap|keyring|webrtc|enigo|uiautomation|gpui[-_]telegram[-_]desktop|gpui[-_]telegram[-_]server|gpui[-_]telegram[-_]cli|fabushi[-_]remote[-_]daemon|fabushi[-_]miniapp[-_]wasm|gpui[-_]telegram[-_]test[-_]harness) '
+          FORBIDDEN_RE='^(gpui|khronos[-_]egl|openssl[-_]sys|xcap|keyring|webrtc|enigo|uiautomation|fabushi[-_]app|fabushi[-_]cli[-_]shim|orca[-_]ide|gpui[-_]telegram[-_]desktop|gpui[-_]telegram[-_]server|gpui[-_]telegram[-_]cli|fabushi[-_]remote[-_]daemon|fabushi[-_]miniapp[-_]wasm|gpui[-_]telegram[-_]test[-_]harness) '
           for target in aarch64-apple-ios-sim aarch64-apple-ios; do
             echo "=== Auditing source/host cargo tree for $target ==="
             TREE="$(cargo tree --color never --manifest-path source/host/Cargo.toml --target "$target" --prefix none)"
@@ -798,7 +799,7 @@ jobs:
           # (while keeping mobile/ios/project.yml at iOS 17.0 for device archives) so Xcode 16.4
           # ld_prime binds WebKit directly to WebKit.framework instead of the removed iOS 18.5
           # Simulator dyld-cache entry /usr/lib/swift/libswiftWebKit.dylib.
-          # TODO(M6): Retire/port verified pre-existing 8128951 legacy Stratum A suites; Final Milestone MUST have 0 -skip-testing flags
+          # TODO(M6-burn-down): Retire/port verified pre-existing 8128951 legacy Stratum A suites; Milestone C MUST have 0 -skip-testing flags
           xcodebuild test \
             -project Fabushi.xcodeproj \
             -scheme Fabushi \
@@ -851,7 +852,7 @@ jobs:
               f"skipped={skipped} expectedFailures={expected_failures}"
           )
           assert (
-              passed >= 966 and failed == 0 and skipped == 0 and expected_failures == 0
+              passed >= 1050 and failed == 0 and skipped == 0 and expected_failures == 0
           ), f"Unexpected XCTest summary: {summary}"
           PY
 

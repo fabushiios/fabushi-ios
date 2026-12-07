@@ -1,22 +1,20 @@
-# TEST_READY.md — Fabushi iOS `v1.6.8` Opaque-Box 4-Tier E2E Suite Certification
+# TEST_READY.md — Fabushi iOS Opaque-Box 4-Tier E2E Suite & Milestone A Integration Certification
 
-**Status**: **E2E SUITE READY FOR FINAL MILESTONE PHASE 1 — SELF-VALIDATE CI CERTIFIED** *(100% self-validate PASS on GitHub Actions; M1–M6 production execution intentionally scheduled for Final Milestone Phase 1 — ZERO production execution claims prior to M1–M6 merge)*  
-**Publication Date**: `2026-11-23`  
-**Target Repository & Release Pin**: `fabushiios/fabushi-ios` — `MARKETING_VERSION: 1.6.8`, `CURRENT_PROJECT_VERSION: 35`  
-**E2E Track Branch**: `feat/e2e-suite-v167`  
-**Locked Upstream Authority (`v1.6.8`)**: `bhrumom/gpui-telegram` branch `main`, release **`Fabushi v1.6.8`** (tag `v1.6.8`, published `2026-11-23T06:19:36Z`), exact commit `424aa33cf67a11a778da2dd3b8cca7ea35072b07`, root tree `181a98ba298a49e64ae0ce5b6ac0160616134708` (`11,351` tracked blobs: `3,063` `crates/**` + `7,713` `inherited/**`, `0` gitlinks)  
-**Observed Live Upstream Advancement (`2026-11-23T09:33:44Z`)**: `bhrumom/gpui-telegram@main` advanced `+1` commit to `57a62ef92be2fa816704d7337aca3254dc8f943e` (root tree `733c8dcd0e65be3d1829517bba5ecae7b622cb70`, tag `v1.6.9` — macOS TCC stale-csreq recovery, Gemini HUD binding, popup spam, and desktop hardening; `11,353` tracked blobs: `3,064` `crates/**` + `7,713` `inherited/**`, `0` gitlinks; GitHub `/releases/latest` published `Fabushi v1.6.9` at `2026-11-23T09:51:25Z`). Per Project Orchestrator approval and `AGENTS.md` exact-authority governance, this certified E2E suite on `feat/e2e-suite-v167` stays cleanly locked to `Fabushi v1.6.8` (`424aa33cf67a11a778da2dd3b8cca7ea35072b07`, tree `181a98ba298a49e64ae0ce5b6ac0160616134708`) in exact 1:1 lockstep with `TEST_INFRA.md`, `tests/e2e/feature_matrix.json`, and `tests/e2e/spec_coverage_check.py`, while cross-track final live-`main` rebaseline runs in M1c / M6 / Final Milestone.  
-**Certified Executable Suite-Code Baseline**: commit `4416b6deeb739f58620a3321efb41a87280940b7`, root tree `c69787083ed7bd5c6e17d1e717c36d72f15eac51` (pre-M1 `main` merge-base: `8128951a71503a6f109ce0cb37618d022fe8e79a`)  
+**Status**: **MILESTONE A INTEGRATION IN PROGRESS (`feat/gpui-fabushi-v2-integration`); E2E SUITE SELF-VALIDATE CI CERTIFIED** *(100% self-validate PASS on GitHub Actions; production Tier 1–4 execution scheduled post-integration — ZERO premature production execution claims)*  
+**Updated Date**: `2026-12-07`  
+**Target Repository & Milestone A Release Pin**: `fabushiios/fabushi-ios` — `MARKETING_VERSION: 2.0.0`, `CURRENT_PROJECT_VERSION: 35` *(Milestone B/C targets `2.7.1`, build `36`)*  
+**Active Upstream Authority (`v2.7.1`)**: `bhrumom/gpui-fabushi` branch `main` (renamed from `bhrumom/gpui-telegram`, repo ID `1449467779`), tag **`v2.7.1`** (`a2c96cada113fa06ae2b6391166b66d18b72785a`), exact commit `f4dbe5462d3236ce1b3a736b5915e49bda4c3265`, root tree `b3c4d39606b4294f813e1af5339aced359d7d4c4` (`12,343` tracked blobs: `3,769` `crates/**` across `30` directories + `7,713` `inherited/**`, `0` gitlinks)  
+**E2E Track Branch (Certified Self-Validate Baseline)**: `feat/e2e-suite-v167` — commit `4416b6deeb739f58620a3321efb41a87280940b7`, root tree `c69787083ed7bd5c6e17d1e717c36d72f15eac51` (pre-M1 `main` merge-base: `8128951a71503a6f109ce0cb37618d022fe8e79a`, originally locked against `v1.6.8` commit `424aa33cf67a11a778da2dd3b8cca7ea35072b07`)  
 **Verified GitHub Actions CI Provenance**: `GITHUB_RUN_ID=45145111639` — https://github.com/fabushiios/fabushi-ios/actions/runs/45145111639 (workflow `.github/workflows/ios-e2e-suite.yml`, ID `427406955`)  
-**Provenance Lineage Note**: This commit updates `TEST_READY.md` only on top of certified suite-code baseline `4416b6deeb739f58620a3321efb41a87280940b7` (zero executable code, matrix, or workflow changes), triggers its own exact-HEAD GitHub Actions verification run on `feat/e2e-suite-v167`, and will be updated with the final merged `main` HEAD SHA (`IOS_EXPECTED_HEAD`) and Final Milestone Phase 1 production Tier 1–4 `GITHUB_RUN_ID` + Actions URL + production artifact SHA-256 digests after M1–M6 integration.
+**Provenance Lineage Note**: This document preserves the exact verified E2E self-validate CI provenance (`4416b6deeb739f58620a3321efb41a87280940b7` / `GITHUB_RUN_ID=45145111639`) and tracks Milestone A integration (`feat/gpui-fabushi-v2-integration`, unifying M2+M3+M4+M5 under `bhrumom/gpui-fabushi@f4dbe546` `v2.7.1`). It will be updated with the final merged `main` HEAD SHA (`IOS_EXPECTED_HEAD`) and Final Milestone production Tier 1–4 `GITHUB_RUN_ID` + Actions URL + production artifact SHA-256 digests after full integration and verification.
 
 **Governing Repo-Relative Documents**:
 - `AGENTS.md` (Mandatory active upstream authority & non-negotiable GitHub Actions CI-only execution policy)
-- `PROJECT.md` (Single canonical iOS architecture, 34-feature inventory, Interface Contracts #1–#4)
-- `docs/specs/gpui-telegram-main-ios-parity.md` (Canonical iOS parity specification, `IOS-MAIN-LEDGER-01..08`, `IOS-MAIN-GATE-01..10`, `IOS-MAIN-AC-01..21`)
+- `docs/specs/gpui-fabushi-main-ios-parity.md` (Canonical active iOS parity specification, `IOS-MAIN-AUTH-01..08`, `IOS-MAIN-INV-01..07`, `IOS-MAIN-LEDGER-01..08`, `IOS-MAIN-GATE-01..10`, `IOS-MAIN-AC-01..21`)
+- `manifests/desktop-main-authority.json` (Machine authority lock for `bhrumom/gpui-fabushi@f4dbe546`)
 - `TEST_INFRA.md` (Opaque-box harness architecture, 6 C-ABI symbols, 3-layer fail-closed anti-stub gate, Swift 6 XCUITest launch contract)
-- `tests/e2e/feature_matrix.json` (Machine-readable `v1.6.8` 34-feature + 462-test bijection lock)
-- `.github/workflows/ios-e2e-suite.yml` (Authoritative GitHub Actions CI pipeline for `self-validate` and `production` modes)
+- `tests/e2e/feature_matrix.json` (Machine-readable 34-feature + 462-test bijection lock, to be extended in Milestone B/C for `v2.7.1`)
+- `.github/workflows/ios-e2e-suite.yml` & `.github/workflows/ios-gpui-telegram-ci.yml` (Authoritative GitHub Actions CI pipelines)
 
 ---
 

@@ -2,7 +2,7 @@
 """Fail-closed live Desktop-main source/ownership authority validation for Fabushi iOS.
 
 Validates the recorded snapshot against the pinned Git tree and the live
-bhrumom/gpui-telegram@main ref in GitHub Actions. No historical PR #20 SHA or
+bhrumom/gpui-fabushi@main ref in GitHub Actions. No historical PR #20 SHA or
 legacy file count is treated as a permanent acceptance target.
 --complete is intentionally stronger than ordinary inventory validation.
 """
@@ -28,15 +28,17 @@ ROOT = Path(__file__).resolve().parents[1]
 LOCK = ROOT / "manifests/desktop-main-authority.json"
 MANIFEST_INDEX = ROOT / "manifests/desktop-main-reference-index.json"
 LEDGER_INDEX = ROOT / "docs/parity/desktop-main-index.json"
-ACTIVE_SPEC = ROOT / "docs/specs/gpui-telegram-main-ios-parity.md"
+ACTIVE_SPEC = ROOT / "docs/specs/gpui-fabushi-main-ios-parity.md"
+SUPERSEDED_GPUI_TELEGRAM_SPEC = ROOT / "docs/specs/gpui-telegram-main-ios-parity.md"
 SUPERSEDED_DESKTOP_SPEC = ROOT / "docs/specs/fabushi-desktop-main-ios-parity.md"
 HISTORICAL_SPEC = ROOT / "docs/specs/fabushi-desktop-pr20-ios-architecture-parity.md"
-HISTORICAL_SPECS = [SUPERSEDED_DESKTOP_SPEC, HISTORICAL_SPEC]
-UPSTREAM_REPO = "bhrumom/gpui-telegram"
-UPSTREAM_URL = "https://github.com/bhrumom/gpui-telegram.git"
+HISTORICAL_SPECS = [SUPERSEDED_GPUI_TELEGRAM_SPEC, SUPERSEDED_DESKTOP_SPEC, HISTORICAL_SPEC]
+UPSTREAM_REPO = "bhrumom/gpui-fabushi"
+UPSTREAM_URL = "https://github.com/bhrumom/gpui-fabushi.git"
 TYPO_OR_HISTORICAL_REPOS = {
     "bhrunom/gpui-telegram",
     "bhrum/gpui-telegram",
+    "bhrumom/gpui-telegram",
     "bhrumom/fabushi-desktop",
 }
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
@@ -45,12 +47,15 @@ DISPOSITIONS = {"unreviewed", "direct-port", "ios-adapted", "not-applicable-with
 STATUSES = {"unreviewed", "understood", "mapped", "implemented", "verified", "not-applicable"}
 AUTHORITY_PIN_MODES = {"live-main", "fixed-baseline"}
 EXCLUDED_DESKTOP_CRATES = {
-    "gpui_telegram_desktop",
+    "fabushi_app",
+    "fabushi_cli_shim",
+    "fabushi_miniapp_wasm",
     "fabushi_remote_daemon",
     "gpui_telegram_cli",
-    "fabushi_miniapp_wasm",
+    "gpui_telegram_desktop",
     "gpui_telegram_server",
     "gpui_telegram_test_harness",
+    "orca_ide",
 }
 FORBIDDEN_MOBILE_DEPS = {
     "gpui",
@@ -63,8 +68,10 @@ FORBIDDEN_EXTERNAL_REPO_STRINGS = [
     "../fabushi-platform-core",
     "../fabushi-desktop",
     "../gpui-telegram",
+    "../gpui-fabushi",
     "github.com/bhrumom/fabushi-desktop",
     "github.com/bhrumom/gpui-telegram",
+    "github.com/bhrumom/gpui-fabushi",
     "github.com/bhrum/gpui-telegram",
     "github.com/bhrunom/gpui-telegram",
 ]
@@ -296,10 +303,18 @@ def verify_tree_entries(real, lock, errors, actual_head=None, actual_tree=None):
     actual_crate_dirs = {p.split("/")[1] for p in crates_blobs if len(p.split("/")) > 2}
     vendored = set(lock.get("vendoredCoreCrates", []))
     shared = set(lock.get("vendoredSharedSourceDirs", []))
+    pending = set(lock.get("pendingUpstreamMobileCrates", []))
     excluded = set(lock.get("excludedDesktopCrates", []))
-    if (vendored & excluded) or (shared & excluded) or (vendored & shared):
-        errors.append("authority lock vendored/shared/excluded crate sets overlap")
-    expected_crate_dirs = vendored | shared | excluded
+    if (
+        (vendored & excluded)
+        or (shared & excluded)
+        or (vendored & shared)
+        or (pending & excluded)
+        or (pending & vendored)
+        or (pending & shared)
+    ):
+        errors.append("authority lock vendored/shared/pending/excluded crate sets overlap")
+    expected_crate_dirs = vendored | shared | pending | excluded
     if actual_crate_dirs != expected_crate_dirs:
         missing = sorted(expected_crate_dirs - actual_crate_dirs)
         extra = sorted(actual_crate_dirs - expected_crate_dirs)
@@ -427,6 +442,9 @@ def verify_snapshot(lock, manifest_index, ledger_index, errors):
 
     vendored = lock.get("vendoredCoreCrates")
     shared = lock.get("vendoredSharedSourceDirs", [])
+    pending = lock.get("pendingUpstreamMobileCrates", [])
+    retained = lock.get("retainedLegacyMobileCrates", [])
+    retained_shared = lock.get("retainedLegacySharedDirs", [])
     excluded = lock.get("excludedDesktopCrates")
     if not isinstance(vendored, list) or not vendored:
         errors.append("authority lock missing non-empty vendoredCoreCrates")
@@ -434,10 +452,27 @@ def verify_snapshot(lock, manifest_index, ledger_index, errors):
     if not isinstance(shared, list):
         errors.append("authority lock vendoredSharedSourceDirs must be a list")
         shared = []
+    if not isinstance(pending, list):
+        errors.append("authority lock pendingUpstreamMobileCrates must be a list")
+        pending = []
+    if not isinstance(retained, list):
+        errors.append("authority lock retainedLegacyMobileCrates must be a list")
+        retained = []
+    if not isinstance(retained_shared, list):
+        errors.append("authority lock retainedLegacySharedDirs must be a list")
+        retained_shared = []
     if not isinstance(excluded, list) or not excluded:
         errors.append("authority lock missing non-empty excludedDesktopCrates")
         excluded = []
-    if (set(vendored) & set(excluded)) or (set(shared) & set(excluded)) or (set(vendored) & set(shared)):
+    crate_sets = [
+        set(vendored),
+        set(shared),
+        set(pending),
+        set(excluded),
+        set(retained),
+        set(retained_shared),
+    ]
+    if sum(len(s) for s in crate_sets) != len(set().union(*crate_sets)):
         errors.append("authority lock crate sets overlap")
     if not EXCLUDED_DESKTOP_CRATES.issubset(set(excluded)):
         errors.append("authority lock excludedDesktopCrates missing required excluded desktop crates")
@@ -525,6 +560,7 @@ def verify_snapshot(lock, manifest_index, ledger_index, errors):
         ROOT / "README.md",
         ROOT / "MIGRATION_SOURCE.md",
         ACTIVE_SPEC,
+        SUPERSEDED_GPUI_TELEGRAM_SPEC,
         SUPERSEDED_DESKTOP_SPEC,
         HISTORICAL_SPEC,
         ROOT / "docs/specs/spec-first-ai-development.md",
@@ -539,8 +575,8 @@ def verify_snapshot(lock, manifest_index, ledger_index, errors):
         agents_text = agents_path.read_text(encoding="utf-8")
         for token in [
             "fabushiios/fabushi-ios",
-            "bhrumom/gpui-telegram",
-            "docs/specs/gpui-telegram-main-ios-parity.md",
+            "bhrumom/gpui-fabushi",
+            "docs/specs/gpui-fabushi-main-ios-parity.md",
             "manifests/desktop-main-authority.json",
             "only in GitHub Actions or a user-authorized remote runtime",
             "IOS-MAIN-AC-01..21",
@@ -551,6 +587,7 @@ def verify_snapshot(lock, manifest_index, ledger_index, errors):
     if ACTIVE_SPEC.is_file():
         active = ACTIVE_SPEC.read_text(encoding="utf-8")
         for token in [
+            "bhrumom/gpui-fabushi",
             "bhrumom/gpui-telegram",
             "bhrunom/gpui-telegram",
             "bhrumom/fabushi-desktop",
@@ -565,9 +602,15 @@ def verify_snapshot(lock, manifest_index, ledger_index, errors):
             if token not in active:
                 errors.append(f"canonical iOS Spec missing normative token {token}")
 
+    if SUPERSEDED_GPUI_TELEGRAM_SPEC.is_file():
+        superseded_tg = SUPERSEDED_GPUI_TELEGRAM_SPEC.read_text(encoding="utf-8")
+        for token in ["Status: superseded", "docs/specs/gpui-fabushi-main-ios-parity.md"]:
+            if token not in superseded_tg:
+                errors.append(f"superseded gpui-telegram Spec missing token {token}")
+
     if SUPERSEDED_DESKTOP_SPEC.is_file():
         superseded = SUPERSEDED_DESKTOP_SPEC.read_text(encoding="utf-8")
-        for token in ["Status: superseded", "docs/specs/gpui-telegram-main-ios-parity.md"]:
+        for token in ["Status: superseded", "docs/specs/gpui-fabushi-main-ios-parity.md"]:
             if token not in superseded:
                 errors.append(f"superseded fabushi-desktop Spec missing token {token}")
 
@@ -836,6 +879,18 @@ def verify_files(lock, manifest_index, ledger_index, errors, warnings, complete,
         for key in ("baselineReady", "dependenciesReviewed", "completenessAccepted", "acceptanceAccepted"):
             if lock.get(key) is not True:
                 errors.append(f"release gate not closed: {key}")
+        if lock.get("pendingUpstreamMobileCrates"):
+            errors.append(
+                f"--complete requires zero pendingUpstreamMobileCrates; remaining={lock.get('pendingUpstreamMobileCrates')}"
+            )
+        if lock.get("retainedLegacyMobileCrates"):
+            errors.append(
+                f"--complete requires zero retainedLegacyMobileCrates; remaining={lock.get('retainedLegacyMobileCrates')}"
+            )
+        if lock.get("retainedLegacySharedDirs"):
+            errors.append(
+                f"--complete requires zero retainedLegacySharedDirs; remaining={lock.get('retainedLegacySharedDirs')}"
+            )
         if not HEX64.fullmatch(str(inv.get("fullTreeSha256") or "")):
             errors.append("--complete requires non-null 64-hex inventory.fullTreeSha256")
         if not HEX64.fullmatch(str(inv.get("selectedTreeSha256") or "")):
@@ -1071,13 +1126,13 @@ def verify_desktop_core_workspace(core_root, lock, errors):
                 errors.append(f"source/desktop_core/{rel_member_path.as_posix()}/Cargo.toml: failed to parse: {exc}")
 
     if lock:
-        for crate in lock.get("vendoredCoreCrates", []):
+        for crate in list(lock.get("vendoredCoreCrates", [])) + list(lock.get("retainedLegacyMobileCrates", [])):
             rel_member = f"crates/{crate}"
             if rel_member not in normalized_members:
                 errors.append(f"source/desktop_core/Cargo.toml missing required vendored member: {rel_member}")
             if not (core_root / rel_member / "Cargo.toml").is_file():
                 errors.append(f"missing vendored crate manifest: source/desktop_core/{rel_member}/Cargo.toml")
-        for shared_dir in lock.get("vendoredSharedSourceDirs", []):
+        for shared_dir in list(lock.get("vendoredSharedSourceDirs", [])) + list(lock.get("retainedLegacySharedDirs", [])):
             if not (core_root / "crates" / shared_dir).is_dir():
                 errors.append(f"missing vendored shared source directory: source/desktop_core/crates/{shared_dir}")
 
