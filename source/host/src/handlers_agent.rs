@@ -1536,6 +1536,9 @@ pub fn handle_mcp(
             let resolved = host.tool_dock.lock().resolve(request_id, approved).is_some();
             Ok(json!({ "request_id": request_id, "resolved": resolved, "approved": approved }))
         }
+        "listAudit" | "listConnectors" | "callConnectorTool" => {
+            crate::handlers_v271_workflows::handle_mcp_v271_extension(host, req_id, action, params)
+        }
         _ => Err(HostError::unknown_command(&format!("mcp.{action}"))),
     }
 }

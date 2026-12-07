@@ -50,6 +50,10 @@ public struct FabushiAdaptiveShellView: View {
         case calls
         case miniApp(String)
         case browser(String?)
+        case workflows(String?)
+        case community(tab: String?, postId: String?)
+        case contentHub(category: String?, itemId: String?)
+        case billing(String?)
         case compactInspector(InspectorTarget)
 
         var id: String {
@@ -58,6 +62,10 @@ public struct FabushiAdaptiveShellView: View {
             case .calls: return "calls"
             case .miniApp(let appId): return "miniApp:\(appId)"
             case .browser(let url): return "browser:\(url ?? "home")"
+            case .workflows(let workflowId): return "workflows:\(workflowId ?? "home")"
+            case .community(let tab, let postId): return "community:\(tab ?? "home"):\(postId ?? "")"
+            case .contentHub(let category, let itemId): return "contentHub:\(category ?? "home"):\(itemId ?? "")"
+            case .billing(let section): return "billing:\(section ?? "home")"
             case .compactInspector: return "compactInspector"
             }
         }
@@ -119,8 +127,28 @@ public struct FabushiAdaptiveShellView: View {
                 if router.isCallsSheetPresented {
                     return .calls
                 }
-                if horizontalSizeClass == .compact, router.isBrowserPresented {
-                    return .browser(router.presentedBrowserURL)
+                if horizontalSizeClass == .compact {
+                    if router.isBrowserPresented {
+                        return .browser(router.presentedBrowserURL)
+                    }
+                    if router.isWorkflowsPresented {
+                        return .workflows(router.presentedWorkflowId)
+                    }
+                    if router.isCommunityPresented {
+                        return .community(
+                            tab: router.presentedCommunityTab,
+                            postId: router.presentedCommunityPostId
+                        )
+                    }
+                    if router.isContentHubPresented {
+                        return .contentHub(
+                            category: router.presentedContentHubCategory,
+                            itemId: router.presentedContentHubItemId
+                        )
+                    }
+                    if router.isBillingPresented {
+                        return .billing(router.presentedBillingSection)
+                    }
                 }
                 if horizontalSizeClass == .compact,
                    hasActiveChatWorkspace,
@@ -136,7 +164,8 @@ public struct FabushiAdaptiveShellView: View {
                 router.dismissActiveModalSheet(
                     coordinator: coordinator,
                     dismissCompactInspector: horizontalSizeClass == .compact,
-                    dismissCompactBrowser: horizontalSizeClass == .compact
+                    dismissCompactBrowser: horizontalSizeClass == .compact,
+                    dismissCompactSecondarySurface: horizontalSizeClass == .compact
                 )
             }
         )
@@ -355,6 +384,100 @@ public struct FabushiAdaptiveShellView: View {
                                 }
                             }
                         }
+                    case .workflows(let workflowId):
+                        NavigationStack {
+                            registry.agentStudio.makeWorkflowsStudioView(
+                                workflowId: workflowId,
+                                coordinator: coordinator,
+                                router: router
+                            )
+                            .toolbar {
+                                ToolbarItem(placement: .topBarTrailing) {
+                                    Button {
+                                        router.dismissActiveModalSheet(
+                                            coordinator: coordinator,
+                                            dismissCompactSecondarySurface: true
+                                        )
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .fabushiMinimumTouchTarget()
+                                    }
+                                    .accessibilityLabel(theme.localized("hig.common.close"))
+                                    .accessibilityIdentifier("fabushi.v271.shell.workflows.closeButton")
+                                }
+                            }
+                        }
+                    case .community(let tab, let postId):
+                        NavigationStack {
+                            registry.communityHub.makeCommunityFeedView(
+                                initialTab: tab,
+                                postId: postId,
+                                coordinator: coordinator,
+                                router: router
+                            )
+                            .toolbar {
+                                ToolbarItem(placement: .topBarTrailing) {
+                                    Button {
+                                        router.dismissActiveModalSheet(
+                                            coordinator: coordinator,
+                                            dismissCompactSecondarySurface: true
+                                        )
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .fabushiMinimumTouchTarget()
+                                    }
+                                    .accessibilityLabel(theme.localized("hig.common.close"))
+                                    .accessibilityIdentifier("fabushi.v271.shell.community.closeButton")
+                                }
+                            }
+                        }
+                    case .contentHub(let category, let itemId):
+                        NavigationStack {
+                            registry.communityHub.makeContentHubView(
+                                initialCategory: category,
+                                itemId: itemId,
+                                coordinator: coordinator,
+                                router: router
+                            )
+                            .toolbar {
+                                ToolbarItem(placement: .topBarTrailing) {
+                                    Button {
+                                        router.dismissActiveModalSheet(
+                                            coordinator: coordinator,
+                                            dismissCompactSecondarySurface: true
+                                        )
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .fabushiMinimumTouchTarget()
+                                    }
+                                    .accessibilityLabel(theme.localized("hig.common.close"))
+                                    .accessibilityIdentifier("fabushi.v271.shell.contentHub.closeButton")
+                                }
+                            }
+                        }
+                    case .billing(let section):
+                        NavigationStack {
+                            registry.platform.makeBillingCenterView(
+                                initialSection: section,
+                                coordinator: coordinator,
+                                router: router
+                            )
+                            .toolbar {
+                                ToolbarItem(placement: .topBarTrailing) {
+                                    Button {
+                                        router.dismissActiveModalSheet(
+                                            coordinator: coordinator,
+                                            dismissCompactSecondarySurface: true
+                                        )
+                                    } label: {
+                                        Image(systemName: "xmark")
+                                            .fabushiMinimumTouchTarget()
+                                    }
+                                    .accessibilityLabel(theme.localized("hig.common.close"))
+                                    .accessibilityIdentifier("fabushi.v271.shell.billing.closeButton")
+                                }
+                            }
+                        }
                     case .compactInspector(let target):
                         registry.messaging.makeContextInspectorView(
                             target: target,
@@ -466,7 +589,7 @@ public struct FabushiAdaptiveShellView: View {
             Divider()
 
             ForEach(FabushiShellTab.allCases) { tab in
-                let isSelected = router.activeTab == tab && !router.isBrowserPresented
+                let isSelected = router.activeTab == tab && !router.isSecondarySurfacePresented
                 Button {
                     router.selectTab(tab, coordinator: coordinator)
                 } label: {
@@ -483,6 +606,56 @@ public struct FabushiAdaptiveShellView: View {
                 .accessibilityLabel(theme.localized(tab.localizationKey))
                 .accessibilityIdentifier(tab.accessibilityIdentifier)
             }
+
+            Divider()
+
+            Button {
+                router.navigate(to: .workflows(), coordinator: coordinator)
+            } label: {
+                Image(systemName: "arrow.triangle.branch")
+                    .fabushiFont(.headline)
+                    .foregroundStyle(router.isWorkflowsPresented ? theme.accentForegroundColor : theme.textSecondary)
+                    .fabushiMinimumTouchTarget()
+                    .background(
+                        router.isWorkflowsPresented ? theme.accentColor : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(workflowsDisplayTitle)
+            .accessibilityIdentifier("fabushi.v271.shell.sidebar.workflows")
+
+            Button {
+                router.navigate(to: .community(), coordinator: coordinator)
+            } label: {
+                Image(systemName: "person.3.fill")
+                    .fabushiFont(.headline)
+                    .foregroundStyle(router.isCommunityPresented ? theme.accentForegroundColor : theme.textSecondary)
+                    .fabushiMinimumTouchTarget()
+                    .background(
+                        router.isCommunityPresented ? theme.accentColor : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(communityDisplayTitle)
+            .accessibilityIdentifier("fabushi.v271.shell.sidebar.community")
+
+            Button {
+                router.navigate(to: .contentHub(), coordinator: coordinator)
+            } label: {
+                Image(systemName: "square.grid.2x2.fill")
+                    .fabushiFont(.headline)
+                    .foregroundStyle(router.isContentHubPresented ? theme.accentForegroundColor : theme.textSecondary)
+                    .fabushiMinimumTouchTarget()
+                    .background(
+                        router.isContentHubPresented ? theme.accentColor : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    )
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(contentHubDisplayTitle)
+            .accessibilityIdentifier("fabushi.v271.shell.sidebar.contentHub")
 
             Button {
                 router.navigate(to: .browser(url: nil), coordinator: coordinator)
@@ -502,6 +675,8 @@ public struct FabushiAdaptiveShellView: View {
 
             Spacer()
 
+            registry.platform.makeUsageRingsWidget(coordinator: coordinator, router: router)
+
             accountSwitcherButton
         }
         .padding(.vertical, 12)
@@ -512,7 +687,31 @@ public struct FabushiAdaptiveShellView: View {
     }
 
     private var browserDisplayTitle: String {
-        theme.locale == .zhHans ? "内置浏览器" : "Browser"
+        theme.localized("hig.v271.browser")
+    }
+
+    private var workflowsDisplayTitle: String {
+        theme.localized("hig.v271.workflows")
+    }
+
+    private var communityDisplayTitle: String {
+        theme.localized("hig.v271.community")
+    }
+
+    private var contentHubDisplayTitle: String {
+        theme.localized("hig.v271.contentHub")
+    }
+
+    private var myCreationsDisplayTitle: String {
+        theme.localized("hig.v271.myCreations")
+    }
+
+    private var offlineFappStoreDisplayTitle: String {
+        theme.localized("hig.v271.offlineFappStore")
+    }
+
+    private var billingDisplayTitle: String {
+        theme.localized("hig.v271.billingCenter")
     }
 
     private var expandedSidebarView: some View {
@@ -524,6 +723,7 @@ public struct FabushiAdaptiveShellView: View {
                     wsStatus: coordinator.settingsStore.wsConnectionStatus
                 )
                 Spacer(minLength: 4)
+                registry.platform.makeUsageRingsWidget(coordinator: coordinator, router: router)
                 Button {
                     router.navigate(to: .browser(url: nil), coordinator: coordinator)
                 } label: {
@@ -553,7 +753,7 @@ public struct FabushiAdaptiveShellView: View {
 
             HStack(spacing: 4) {
                 ForEach(FabushiShellTab.allCases) { tab in
-                    let isSelected = router.activeTab == tab && !router.isBrowserPresented
+                    let isSelected = router.activeTab == tab && !router.isSecondarySurfacePresented
                     Button {
                         router.selectTab(tab, coordinator: coordinator)
                     } label: {
@@ -603,12 +803,52 @@ public struct FabushiAdaptiveShellView: View {
                         )
                         .fabushiFont(.body)
                         .foregroundStyle(
-                            (router.activeTab == tab && !router.isBrowserPresented) ? theme.accentColor : theme.textPrimary
+                            (router.activeTab == tab && !router.isSecondarySurfacePresented) ? theme.accentColor : theme.textPrimary
                         )
                         .frame(maxWidth: .infinity, minHeight: FabushiLayoutMetrics.minTouchTarget, alignment: .leading)
                     }
                     .buttonStyle(.plain)
                 }
+                Button {
+                    router.navigate(to: .workflows(), coordinator: coordinator)
+                } label: {
+                    Label(workflowsDisplayTitle, systemImage: "arrow.triangle.branch")
+                        .fabushiFont(.body)
+                        .foregroundStyle(router.isWorkflowsPresented ? theme.accentColor : theme.textPrimary)
+                        .frame(maxWidth: .infinity, minHeight: FabushiLayoutMetrics.minTouchTarget, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("fabushi.v271.shell.sidebar.workflowsRow")
+                Button {
+                    router.navigate(to: .community(), coordinator: coordinator)
+                } label: {
+                    Label(communityDisplayTitle, systemImage: "person.3.fill")
+                        .fabushiFont(.body)
+                        .foregroundStyle(router.isCommunityPresented ? theme.accentColor : theme.textPrimary)
+                        .frame(maxWidth: .infinity, minHeight: FabushiLayoutMetrics.minTouchTarget, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("fabushi.v271.shell.sidebar.communityRow")
+                Button {
+                    router.navigate(to: .contentHub(), coordinator: coordinator)
+                } label: {
+                    Label(contentHubDisplayTitle, systemImage: "square.grid.2x2.fill")
+                        .fabushiFont(.body)
+                        .foregroundStyle(router.isContentHubPresented ? theme.accentColor : theme.textPrimary)
+                        .frame(maxWidth: .infinity, minHeight: FabushiLayoutMetrics.minTouchTarget, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("fabushi.v271.shell.sidebar.contentHubRow")
+                Button {
+                    router.navigate(to: .billing(), coordinator: coordinator)
+                } label: {
+                    Label(billingDisplayTitle, systemImage: "creditcard.fill")
+                        .fabushiFont(.body)
+                        .foregroundStyle(router.isBillingPresented ? theme.accentColor : theme.textPrimary)
+                        .frame(maxWidth: .infinity, minHeight: FabushiLayoutMetrics.minTouchTarget, alignment: .leading)
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("fabushi.v271.shell.sidebar.billingRow")
                 Button {
                     router.navigate(to: .browser(url: nil), coordinator: coordinator)
                 } label: {
@@ -625,13 +865,13 @@ public struct FabushiAdaptiveShellView: View {
         }
     }
 
-    /// Shared workspace route underneath modal `.calls`/`.miniApp` (and compact `.browser`) sheets
+    /// Shared workspace route underneath modal `.calls`/`.miniApp` (and compact secondary surface) sheets
     /// so both iPad and compact iPhone preserve active conversation `@State` without duplicating live surfaces.
     private var resolvedWorkspaceRoute: ShellRoute {
         switch router.activeRoute {
         case .calls, .miniApp:
             return router.lastWorkspaceRoute
-        case .browser where horizontalSizeClass == .compact:
+        case .browser, .workflows, .community, .contentHub, .billing where horizontalSizeClass == .compact:
             return router.lastWorkspaceRoute
         default:
             return router.activeRoute
@@ -673,6 +913,32 @@ public struct FabushiAdaptiveShellView: View {
                         coordinator: coordinator,
                         router: router
                     )
+                case .workflows(let workflowId):
+                    registry.agentStudio.makeWorkflowsStudioView(
+                        workflowId: workflowId,
+                        coordinator: coordinator,
+                        router: router
+                    )
+                case .community(let tab, let postId):
+                    registry.communityHub.makeCommunityFeedView(
+                        initialTab: tab,
+                        postId: postId,
+                        coordinator: coordinator,
+                        router: router
+                    )
+                case .contentHub(let category, let itemId):
+                    registry.communityHub.makeContentHubView(
+                        initialCategory: category,
+                        itemId: itemId,
+                        coordinator: coordinator,
+                        router: router
+                    )
+                case .billing(let section):
+                    registry.platform.makeBillingCenterView(
+                        initialSection: section,
+                        coordinator: coordinator,
+                        router: router
+                    )
                 case .settings(let section):
                     registry.platform.makeSettingsRootView(
                         initialSection: section,
@@ -706,6 +972,53 @@ public struct FabushiAdaptiveShellView: View {
             return true
         }
         return false
+    }
+
+    private var compactExploreMenu: some View {
+        Menu {
+            Button {
+                router.navigate(to: .community(), coordinator: coordinator)
+            } label: {
+                Label(communityDisplayTitle, systemImage: "person.3.fill")
+            }
+            Button {
+                router.navigate(to: .contentHub(), coordinator: coordinator)
+            } label: {
+                Label(contentHubDisplayTitle, systemImage: "square.grid.2x2.fill")
+            }
+            Button {
+                router.navigate(to: .contentHub(category: "creations"), coordinator: coordinator)
+            } label: {
+                Label(myCreationsDisplayTitle, systemImage: "wand.and.stars")
+            }
+            Button {
+                router.navigate(to: .contentHub(category: "appstore"), coordinator: coordinator)
+            } label: {
+                Label(offlineFappStoreDisplayTitle, systemImage: "shippingbox.fill")
+            }
+            Button {
+                router.navigate(to: .workflows(), coordinator: coordinator)
+            } label: {
+                Label(workflowsDisplayTitle, systemImage: "arrow.triangle.branch")
+            }
+            Button {
+                router.navigate(to: .billing(), coordinator: coordinator)
+            } label: {
+                Label(billingDisplayTitle, systemImage: "creditcard.fill")
+            }
+            Button {
+                router.navigate(to: .browser(url: nil), coordinator: coordinator)
+            } label: {
+                Label(browserDisplayTitle, systemImage: "globe")
+            }
+        } label: {
+            Image(systemName: "square.grid.2x2")
+                .fabushiFont(.headline)
+                .foregroundStyle(theme.accentColor)
+                .fabushiMinimumTouchTarget()
+        }
+        .accessibilityLabel(theme.localized("hig.v271.explore"))
+        .accessibilityIdentifier("fabushi.v271.shell.compact.exploreMenu")
     }
 
     private var compactIPhoneShell: some View {
@@ -762,7 +1075,10 @@ public struct FabushiAdaptiveShellView: View {
                             .accessibilityLabel(theme.localized("hig.common.back"))
                             .accessibilityIdentifier(FabushiAccessibilityIDs.Shell.backButton)
                         } else {
-                            accountSwitcherButton
+                            HStack(spacing: 4) {
+                                accountSwitcherButton
+                                compactExploreMenu
+                            }
                         }
                     }
                     ToolbarItem(placement: .principal) {
@@ -832,6 +1148,14 @@ public struct FabushiAdaptiveShellView: View {
                     coordinator: coordinator,
                     router: router
                 )
+                .toolbar {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        registry.platform.makeUsageRingsWidget(
+                            coordinator: coordinator,
+                            router: router
+                        )
+                    }
+                }
             }
             .tabItem {
                 Label(

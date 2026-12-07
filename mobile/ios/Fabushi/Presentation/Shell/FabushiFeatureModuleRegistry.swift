@@ -23,6 +23,7 @@ public final class FabushiFeatureModuleRegistry {
     public private(set) var messaging: any MessagingModuleProviding
     public private(set) var agentStudio: any AgentStudioModuleProviding
     public private(set) var platform: any PlatformModulesProviding
+    public private(set) var communityHub: any CommunityHubModuleProviding
     public private(set) var auth: any AuthModuleProviding
     public private(set) var security: any SecurityModuleProviding
 
@@ -30,12 +31,14 @@ public final class FabushiFeatureModuleRegistry {
         messaging: (any MessagingModuleProviding)? = nil,
         agentStudio: (any AgentStudioModuleProviding)? = nil,
         platform: (any PlatformModulesProviding)? = nil,
+        communityHub: (any CommunityHubModuleProviding)? = nil,
         auth: (any AuthModuleProviding)? = nil,
         security: (any SecurityModuleProviding)? = nil
     ) {
         self.messaging = messaging ?? DefaultMessagingModuleProvider()
         self.agentStudio = agentStudio ?? DefaultAgentStudioModuleProvider()
         self.platform = platform ?? DefaultPlatformModulesProvider()
+        self.communityHub = communityHub ?? DefaultCommunityHubModuleProvider()
         self.auth = auth ?? DefaultAuthModuleProvider()
         self.security = security ?? DefaultSecurityModuleProvider()
     }
@@ -52,6 +55,10 @@ public final class FabushiFeatureModuleRegistry {
         self.platform = provider
     }
 
+    public func register(communityHub provider: any CommunityHubModuleProviding) {
+        self.communityHub = provider
+    }
+
     public func register(auth provider: any AuthModuleProviding) {
         self.auth = provider
     }
@@ -64,6 +71,7 @@ public final class FabushiFeatureModuleRegistry {
         self.messaging = DefaultMessagingModuleProvider()
         self.agentStudio = DefaultAgentStudioModuleProvider()
         self.platform = DefaultPlatformModulesProvider()
+        self.communityHub = DefaultCommunityHubModuleProvider()
         self.auth = DefaultAuthModuleProvider()
         self.security = DefaultSecurityModuleProvider()
     }
@@ -183,6 +191,14 @@ public final class DefaultAgentStudioModuleProvider: AgentStudioModuleProviding 
     ) -> AnyView {
         AnyView(EmptyView())
     }
+
+    public func makeWorkflowsStudioView(
+        workflowId: String?,
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView {
+        AnyView(DefaultWorkflowsStudioSurface(workflowId: workflowId))
+    }
 }
 
 @MainActor
@@ -263,6 +279,66 @@ public final class DefaultPlatformModulesProvider: PlatformModulesProviding {
         router: ShellNavigationRouter
     ) -> AnyView {
         AnyView(DefaultBrowserWorkspaceSurface(initialURL: initialURL))
+    }
+
+    public func makeBillingCenterView(
+        initialSection: String?,
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView {
+        AnyView(DefaultBillingCenterSurface(initialSection: initialSection))
+    }
+
+    public func makeConnectProviderSheet(
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView {
+        AnyView(DefaultConnectProviderSheetSurface())
+    }
+
+    public func makeUsageRingsWidget(
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView {
+        AnyView(DefaultUsageRingsWidgetSurface(coordinator: coordinator, router: router))
+    }
+
+    public func makeOfflineFappStoreView(
+        appId: String?,
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView {
+        AnyView(DefaultOfflineFappStoreSurface(appId: appId))
+    }
+}
+
+@MainActor
+public final class DefaultCommunityHubModuleProvider: CommunityHubModuleProviding {
+    public init() {}
+
+    public func makeCommunityFeedView(
+        initialTab: String?,
+        postId: String?,
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView {
+        AnyView(DefaultCommunityFeedSurface(initialTab: initialTab, postId: postId))
+    }
+
+    public func makeContentHubView(
+        initialCategory: String?,
+        itemId: String?,
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView {
+        AnyView(DefaultContentHubSurface(initialCategory: initialCategory, itemId: itemId))
+    }
+
+    public func makeMyCreationsView(
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView {
+        AnyView(DefaultMyCreationsSurface())
     }
 }
 
@@ -1991,5 +2067,177 @@ private struct DefaultDevicesSettingsSurface: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(theme.surfacePrimary)
         .navigationTitle(theme.localized("hig.settings.devices"))
+    }
+}
+
+// MARK: - Default v2.7.1 Surfaces (`fabushi.v271.*` Accessibility Namespace)
+
+@MainActor
+private struct DefaultWorkflowsStudioSurface: View {
+    let workflowId: String?
+    @Environment(FabushiTheme.self) private var injectedTheme: FabushiTheme?
+    private var theme: FabushiTheme { injectedTheme ?? .default }
+
+    var body: some View {
+        let title = theme.locale == .zhHans ? "工作流工作室" : "Workflows"
+        let desc = workflowId ?? (theme.locale == .zhHans ? "零 Token 持久化工作流与定时任务" : "Zero-token durable workflows and schedules")
+        FabushiEmptyStateView(
+            title: title,
+            systemImage: "arrow.triangle.branch",
+            descriptionText: desc,
+            accessibilityID: "fabushi.v271.workflows.defaultSurface"
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(theme.surfacePrimary)
+        .navigationTitle(title)
+    }
+}
+
+@MainActor
+private struct DefaultBillingCenterSurface: View {
+    let initialSection: String?
+    @Environment(FabushiTheme.self) private var injectedTheme: FabushiTheme?
+    private var theme: FabushiTheme { injectedTheme ?? .default }
+
+    var body: some View {
+        let title = theme.locale == .zhHans ? "订阅与额度" : "Billing & Usage"
+        let desc = initialSection ?? (theme.locale == .zhHans ? "管理订阅方案、额度与 API 密钥" : "Manage plans, usage allowances, and API keys")
+        FabushiEmptyStateView(
+            title: title,
+            systemImage: "creditcard",
+            descriptionText: desc,
+            accessibilityID: "fabushi.v271.billing.defaultSurface"
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(theme.surfacePrimary)
+        .navigationTitle(title)
+    }
+}
+
+@MainActor
+private struct DefaultConnectProviderSheetSurface: View {
+    @Environment(FabushiTheme.self) private var injectedTheme: FabushiTheme?
+    private var theme: FabushiTheme { injectedTheme ?? .default }
+
+    var body: some View {
+        let title = theme.locale == .zhHans ? "连接服务商" : "Connect Provider"
+        let desc = theme.locale == .zhHans ? "通过 OAuth、设备码或 API 密钥关联订阅" : "Link subscriptions via OAuth, device code, or API key"
+        FabushiEmptyStateView(
+            title: title,
+            systemImage: "link.badge.plus",
+            descriptionText: desc,
+            accessibilityID: "fabushi.v271.connectProvider.defaultSurface"
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(theme.surfacePrimary)
+        .navigationTitle(title)
+    }
+}
+
+@MainActor
+private struct DefaultUsageRingsWidgetSurface: View {
+    let coordinator: FabushiCoordinator
+    let router: ShellNavigationRouter
+    @Environment(FabushiTheme.self) private var injectedTheme: FabushiTheme?
+    private var theme: FabushiTheme { injectedTheme ?? .default }
+
+    var body: some View {
+        let label = theme.locale == .zhHans ? "额度与订阅" : "Usage & Billing"
+        Button {
+            router.navigate(to: .billing(section: "usage"), coordinator: coordinator)
+        } label: {
+            Image(systemName: "circle.circle")
+                .fabushiFont(.headline)
+                .foregroundStyle(theme.accentColor)
+                .fabushiMinimumTouchTarget()
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier("fabushi.v271.billing.usageRingsWidget")
+    }
+}
+
+@MainActor
+private struct DefaultOfflineFappStoreSurface: View {
+    let appId: String?
+    @Environment(FabushiTheme.self) private var injectedTheme: FabushiTheme?
+    private var theme: FabushiTheme { injectedTheme ?? .default }
+
+    var body: some View {
+        let title = theme.locale == .zhHans ? "离线小程序商店" : "Offline Mini App Store"
+        let desc = appId ?? (theme.locale == .zhHans ? "签名验证的离线 .fapp 小程序" : "Signed offline .fapp mini apps")
+        FabushiEmptyStateView(
+            title: title,
+            systemImage: "shippingbox",
+            descriptionText: desc,
+            accessibilityID: "fabushi.v271.fapp.defaultStoreSurface"
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(theme.surfacePrimary)
+        .navigationTitle(title)
+    }
+}
+
+@MainActor
+private struct DefaultCommunityFeedSurface: View {
+    let initialTab: String?
+    let postId: String?
+    @Environment(FabushiTheme.self) private var injectedTheme: FabushiTheme?
+    private var theme: FabushiTheme { injectedTheme ?? .default }
+
+    var body: some View {
+        let title = theme.locale == .zhHans ? "社区" : "Community"
+        let desc = postId ?? initialTab ?? (theme.locale == .zhHans ? "发现人物、智能体与社区动态" : "Explore people, agents, and community feeds")
+        FabushiEmptyStateView(
+            title: title,
+            systemImage: "person.3",
+            descriptionText: desc,
+            accessibilityID: "fabushi.v271.community.defaultSurface"
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(theme.surfacePrimary)
+        .navigationTitle(title)
+    }
+}
+
+@MainActor
+private struct DefaultContentHubSurface: View {
+    let initialCategory: String?
+    let itemId: String?
+    @Environment(FabushiTheme.self) private var injectedTheme: FabushiTheme?
+    private var theme: FabushiTheme { injectedTheme ?? .default }
+
+    var body: some View {
+        let title = theme.locale == .zhHans ? "内容中心" : "Content Hub"
+        let desc = itemId ?? initialCategory ?? (theme.locale == .zhHans ? "书籍、音乐、游戏、小程序与我的创作" : "Books, music, games, mini apps, and creations")
+        FabushiEmptyStateView(
+            title: title,
+            systemImage: "square.grid.2x2",
+            descriptionText: desc,
+            accessibilityID: "fabushi.v271.contentHub.defaultSurface"
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(theme.surfacePrimary)
+        .navigationTitle(title)
+    }
+}
+
+@MainActor
+private struct DefaultMyCreationsSurface: View {
+    @Environment(FabushiTheme.self) private var injectedTheme: FabushiTheme?
+    private var theme: FabushiTheme { injectedTheme ?? .default }
+
+    var body: some View {
+        let title = theme.locale == .zhHans ? "我的创作" : "My Creations"
+        let desc = theme.locale == .zhHans ? "同步与发布你的原创内容" : "Sync and publish your creations"
+        FabushiEmptyStateView(
+            title: title,
+            systemImage: "wand.and.stars",
+            descriptionText: desc,
+            accessibilityID: "fabushi.v271.creations.defaultSurface"
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(theme.surfacePrimary)
+        .navigationTitle(title)
     }
 }

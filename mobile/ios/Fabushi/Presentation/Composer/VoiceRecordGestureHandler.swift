@@ -7,6 +7,8 @@
 //  slide-up-to-lock (<= -80pt), live waveform meters, and haptic feedback.
 //
 
+import Foundation
+import Observation
 import SwiftUI
 #if canImport(UIKit)
 import UIKit
@@ -195,6 +197,237 @@ public final class VoiceRecordGestureHandler: ObservableObject {
     }
 
     public var pressTimerTask: Task<Void, Never>? = nil
+}
+
+// MARK: - v2.6.2 Unified Click-to-Toggle + Press-and-Hold Voice Capture State Machine
+
+public enum FabushiVoiceSTTSource: String, Equatable, Sendable {
+    case onDeviceAppleSpeech
+    case explicitServerSTT
+}
+
+public enum FabushiVoiceSTTState: Equatable, Sendable {
+    case idle
+    case transcribingOnDevice
+    case transcribingServer
+    case ready(transcript: String, source: FabushiVoiceSTTSource)
+    case permissionDenied(String)
+    case unavailable(String)
+
+    public var transcriptText: String? {
+        if case .ready(let transcript, _) = self {
+            return transcript
+        }
+        return nil
+    }
+}
+
+public enum FabushiVoiceCaptureMode: Equatable, Sendable {
+    case idle
+    case pressing(startedAt: Date, elapsed: TimeInterval, dragOffset: CGSize)
+    case clickLocked(elapsed: TimeInterval)
+    case holdLocked(elapsed: TimeInterval)
+    case reviewReady(durationSeconds: UInt32, waveform5Bit: [UInt8], peakLevel: Double)
+
+    public var isRecording: Bool {
+        switch self {
+        case .pressing, .clickLocked, .holdLocked:
+            return true
+        case .idle, .reviewReady:
+            return false
+        }
+    }
+
+    public var isHandsFreeLocked: Bool {
+        switch self {
+        case .clickLocked, .holdLocked:
+            return true
+        default:
+            return false
+        }
+    }
+}
+
+public enum FabushiVoiceReleaseAction: Equatable, Sendable {
+    case lockClickToRecord
+    case remainLocked
+    case sendRecording
+    case discardShortOrSilent
+    case cancelled
+    case none
+}
+
+/// Deterministic single-source state machine supporting BOTH:
+/// - **Quick tap (< 350 ms, minimal drag)**: enters hands-free click-to-record (`.clickLocked`)
+///   with explicit Send / Cancel / On-Device STT Preview controls.
+/// - **Press-and-hold (>= 350 ms)**: slide left (<= -72 pt) to cancel, slide up (<= -56 pt)
+///   to lock (`.holdLocked`), or release to send (subject to short/silent audio guard).
+@MainActor
+@Observable
+public final class FabushiUnifiedVoiceCaptureStateMachine {
+    public static let quickTapMaxDuration: TimeInterval = 0.35
+    public static let quickTapMaxDragDistance: CGFloat = 20.0
+    public static let slideCancelThresholdX: CGFloat = -72.0
+    public static let slideLockThresholdY: CGFloat = -56.0
+    public static let minimumSendDuration: TimeInterval = 0.5
+    public static let minimumNonSilentPeakLevel: Double = 0.015
+
+    public private(set) var mode: FabushiVoiceCaptureMode = .idle
+    public private(set) var sttState: FabushiVoiceSTTState = .idle
+    public private(set) var peakLevel: Double = 0.0
+    public private(set) var liveSamples: [Double] = []
+    public private(set) var lastDiscardReason: String?
+
+    public init() {}
+
+    public var isRecording: Bool { mode.isRecording }
+    public var isHandsFreeLocked: Bool { mode.isHandsFreeLocked }
+
+    /// Begins a unified press gesture from `.idle`. Returns `true` if recording should start.
+    @discardableResult
+    public func pressDown(at now: Date = Date()) -> Bool {
+        guard case .idle = mode else { return false }
+        lastDiscardReason = nil
+        sttState = .idle
+        peakLevel = 0.0
+        liveSamples.removeAll()
+        mode = .pressing(startedAt: now, elapsed: 0, dragOffset: .zero)
+        return true
+    }
+
+    /// Direct click-to-record toggle (e.g. VoiceOver or keyboard shortcut).
+    /// Returns `true` when entering hands-free recording, `false` when stopping.
+    @discardableResult
+    public func toggleHandsFreeRecording() -> Bool {
+        switch mode {
+        case .idle, .reviewReady:
+            lastDiscardReason = nil
+            sttState = .idle
+            peakLevel = 0.0
+            liveSamples.removeAll()
+            mode = .clickLocked(elapsed: 0)
+            return true
+        case .pressing, .clickLocked, .holdLocked:
+            return false
+        }
+    }
+
+    public func updateMeter(elapsed: TimeInterval, level: Double) {
+        let clamped = min(1.0, max(0.0, level))
+        peakLevel = max(peakLevel, clamped)
+        liveSamples.append(clamped)
+        if liveSamples.count > 100 {
+            liveSamples.removeFirst(liveSamples.count - 100)
+        }
+        switch mode {
+        case .pressing(let startedAt, _, let dragOffset):
+            mode = .pressing(startedAt: startedAt, elapsed: elapsed, dragOffset: dragOffset)
+        case .clickLocked:
+            mode = .clickLocked(elapsed: elapsed)
+        case .holdLocked:
+            mode = .holdLocked(elapsed: elapsed)
+        case .idle, .reviewReady:
+            break
+        }
+    }
+
+    /// Processes drag updates while pressing; returns `.cancelled` or `.lockClickToRecord`/`.remainLocked` transition cues.
+    @discardableResult
+    public func dragChanged(translation: CGSize, at now: Date = Date()) -> FabushiVoiceReleaseAction {
+        guard case .pressing(let startedAt, let elapsed, _) = mode else { return .none }
+        let currentElapsed = max(elapsed, now.timeIntervalSince(startedAt))
+        if translation.width <= Self.slideCancelThresholdX {
+            cancel()
+            return .cancelled
+        }
+        if translation.height <= Self.slideLockThresholdY {
+            mode = .holdLocked(elapsed: currentElapsed)
+            return .remainLocked
+        }
+        mode = .pressing(startedAt: startedAt, elapsed: currentElapsed, dragOffset: translation)
+        return .none
+    }
+
+    /// Evaluates finger release: distinguishes quick tap (hands-free click-to-record lock)
+    /// from press-and-hold release (send vs short/silent guard).
+    public func pressUp(
+        at now: Date = Date(),
+        recordedDuration: TimeInterval? = nil,
+        translation: CGSize = .zero
+    ) -> FabushiVoiceReleaseAction {
+        switch mode {
+        case .pressing(let startedAt, let elapsed, let lastDrag):
+            let effectiveDrag = (translation == .zero) ? lastDrag : translation
+            let dragMagnitude = hypot(effectiveDrag.width, effectiveDrag.height)
+            let pressDuration = max(0, now.timeIntervalSince(startedAt))
+            let effectiveDuration = max(recordedDuration ?? 0, max(elapsed, pressDuration))
+
+            if pressDuration < Self.quickTapMaxDuration && dragMagnitude < Self.quickTapMaxDragDistance {
+                mode = .clickLocked(elapsed: effectiveDuration)
+                return .lockClickToRecord
+            }
+
+            if isShortOrSilent(duration: effectiveDuration, peak: peakLevel, hasSamples: !liveSamples.isEmpty) {
+                lastDiscardReason = "short_or_silent"
+                reset()
+                return .discardShortOrSilent
+            }
+
+            mode = .idle
+            return .sendRecording
+
+        case .clickLocked, .holdLocked:
+            return .remainLocked
+
+        case .idle, .reviewReady:
+            return .none
+        }
+    }
+
+    /// Validates duration and RMS peak before sending from a hands-free locked recording.
+    public func finishLockedRecording(recordedDuration: TimeInterval) -> FabushiVoiceReleaseAction {
+        guard mode.isHandsFreeLocked else { return .none }
+        if isShortOrSilent(duration: recordedDuration, peak: peakLevel, hasSamples: !liveSamples.isEmpty) {
+            lastDiscardReason = "short_or_silent"
+            reset()
+            return .discardShortOrSilent
+        }
+        mode = .idle
+        return .sendRecording
+    }
+
+    /// Transitions a locked recording into pre-send review with 5-bit packed waveform so
+    /// the user can inspect or trigger on-device / explicit opt-in server STT preview.
+    public func enterReview(durationSeconds: UInt32, samples: [Double]) {
+        let effectiveSamples = samples.isEmpty ? liveSamples : samples
+        let packed = WaveformCodec5Bit.encode(samples: effectiveSamples)
+        mode = .reviewReady(durationSeconds: durationSeconds, waveform5Bit: packed, peakLevel: peakLevel)
+    }
+
+    public func setSTTState(_ next: FabushiVoiceSTTState) {
+        sttState = next
+    }
+
+    public func cancel() {
+        reset()
+    }
+
+    public func reset() {
+        mode = .idle
+        sttState = .idle
+        peakLevel = 0.0
+        liveSamples.removeAll()
+    }
+
+    public func isShortOrSilent(duration: TimeInterval, peak: Double, hasSamples: Bool) -> Bool {
+        if duration < Self.minimumSendDuration {
+            return true
+        }
+        if hasSamples && peak < Self.minimumNonSilentPeakLevel {
+            return true
+        }
+        return false
+    }
 }
 
 // MARK: - Voice Record Gesture Button View

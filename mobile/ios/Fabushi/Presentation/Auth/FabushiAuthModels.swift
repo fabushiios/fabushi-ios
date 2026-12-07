@@ -286,6 +286,9 @@ public struct FabushiAuthSessionResponse: Codable, Sendable, Equatable {
     public let firstName: String?
     public let lastName: String?
     public let authVersion: Int32?
+    public let requires2FA: Bool
+    public let challengeToken: String?
+    public let twoFactorHint: String?
 
     public enum CodingKeys: String, CodingKey {
         case userId = "user_id"
@@ -295,23 +298,81 @@ public struct FabushiAuthSessionResponse: Codable, Sendable, Equatable {
         case firstName = "first_name"
         case lastName = "last_name"
         case authVersion = "auth_version"
+        case requires2FA = "requires_2fa"
+        case challengeToken = "challenge_token"
+        case twoFactorHint = "hint"
+    }
+
+    public init(
+        userId: UInt64 = 0,
+        username: String = "",
+        sessionId: String = "",
+        token: String = "",
+        firstName: String? = nil,
+        lastName: String? = nil,
+        authVersion: Int32? = nil,
+        requires2FA: Bool = false,
+        challengeToken: String? = nil,
+        twoFactorHint: String? = nil
+    ) {
+        self.userId = userId
+        self.username = username
+        self.sessionId = sessionId
+        self.token = token
+        self.firstName = firstName
+        self.lastName = lastName
+        self.authVersion = authVersion
+        self.requires2FA = requires2FA
+        self.challengeToken = challengeToken
+        self.twoFactorHint = twoFactorHint
     }
 
     public init(from decoder: Decoder) throws {
         let container = try decoder.container(keyedBy: CodingKeys.self)
-        self.userId = try container.decode(UInt64.self, forKey: .userId)
-        self.username = try container.decodeIfPresent(String.self, forKey: .username) ?? ""
-        self.sessionId = try container.decodeIfPresent(String.self, forKey: .sessionId) ?? ""
-        self.token = try container.decodeIfPresent(String.self, forKey: .token) ?? ""
-        self.firstName = try container.decodeIfPresent(String.self, forKey: .firstName)
-        self.lastName = try container.decodeIfPresent(String.self, forKey: .lastName)
-        self.authVersion = try container.decodeIfPresent(Int32.self, forKey: .authVersion)
+        let requires2FA = try container.decodeIfPresent(Bool.self, forKey: .requires2FA) ?? false
+        let rawToken = try container.decodeIfPresent(String.self, forKey: .challengeToken)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawHint = try container.decodeIfPresent(String.self, forKey: .twoFactorHint)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if requires2FA, let token = rawToken, !token.isEmpty {
+            self.userId = try container.decodeIfPresent(UInt64.self, forKey: .userId) ?? 0
+            self.username = try container.decodeIfPresent(String.self, forKey: .username) ?? ""
+            self.sessionId = try container.decodeIfPresent(String.self, forKey: .sessionId) ?? ""
+            self.token = try container.decodeIfPresent(String.self, forKey: .token) ?? ""
+            self.firstName = try container.decodeIfPresent(String.self, forKey: .firstName)
+            self.lastName = try container.decodeIfPresent(String.self, forKey: .lastName)
+            self.authVersion = try container.decodeIfPresent(Int32.self, forKey: .authVersion)
+            self.requires2FA = true
+            self.challengeToken = token
+            self.twoFactorHint = (rawHint?.isEmpty == false) ? rawHint : nil
+        } else {
+            self.userId = try container.decode(UInt64.self, forKey: .userId)
+            self.username = try container.decodeIfPresent(String.self, forKey: .username) ?? ""
+            self.sessionId = try container.decodeIfPresent(String.self, forKey: .sessionId) ?? ""
+            self.token = try container.decodeIfPresent(String.self, forKey: .token) ?? ""
+            self.firstName = try container.decodeIfPresent(String.self, forKey: .firstName)
+            self.lastName = try container.decodeIfPresent(String.self, forKey: .lastName)
+            self.authVersion = try container.decodeIfPresent(Int32.self, forKey: .authVersion)
+            self.requires2FA = false
+            self.challengeToken = nil
+            self.twoFactorHint = nil
+        }
     }
 
     public var identityTuple: (userId: UInt64, username: String)? {
-        guard userId > 0 else { return nil }
+        guard !requires2FA, userId > 0 else { return nil }
         let resolved = username.trimmingCharacters(in: .whitespacesAndNewlines)
         return (userId, resolved.isEmpty ? "user_\(userId)" : resolved)
+    }
+
+    public var twoFactorChallenge: FabushiTwoFactorChallenge? {
+        guard requires2FA, let token = challengeToken, !token.isEmpty else { return nil }
+        return FabushiTwoFactorChallenge(
+            challengeToken: token,
+            hint: twoFactorHint,
+            isQrPair: false
+        )
     }
 }
 
@@ -752,6 +813,10 @@ public enum FabushiTwoFactorChallengeParser: Sendable {
             case challengeToken = "challenge_token"
             case hint
         }
+    }
+
+    public static func extract(from response: FabushiAuthSessionResponse) -> FabushiTwoFactorChallenge? {
+        response.twoFactorChallenge
     }
 
     public static func extract(from error: Error) -> FabushiTwoFactorChallenge? {

@@ -111,7 +111,7 @@ struct UniversalSearchView: View {
                     Spacer()
                     ProgressView()
                         .scaleEffect(1.2)
-                    Text("Searching Telegram Tantivy index...")
+                    Text("Searching Fabushi local index...")
                         .font(.system(size: 14))
                         .foregroundStyle(.secondary)
                     Spacer()

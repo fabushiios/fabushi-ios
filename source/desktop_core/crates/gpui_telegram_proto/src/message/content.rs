@@ -122,6 +122,10 @@ pub struct VideoNoteItem {
     pub size_bytes: u64,
 }
 
+fn default_octet_stream_mime() -> String {
+    "application/octet-stream".to_string()
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "data")]
 pub enum MessageContent {
@@ -139,28 +143,45 @@ pub enum MessageContent {
     GenerativeCard(crate::cards::GenerativeCard),
     Photo {
         file_id: String,
+        #[serde(default)]
         caption: Option<String>,
+        #[serde(default)]
         width: u32,
+        #[serde(default)]
         height: u32,
     },
     Video {
         file_id: String,
+        #[serde(default, alias = "duration_seconds")]
         duration: u32,
+        #[serde(default)]
         width: u32,
+        #[serde(default)]
         height: u32,
+        #[serde(default)]
         caption: Option<String>,
     },
     Audio {
         file_id: String,
+        #[serde(default, alias = "duration_seconds")]
         duration: u32,
+        #[serde(default)]
         title: Option<String>,
+        #[serde(default)]
         performer: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        caption: Option<String>,
     },
     Document {
         file_id: String,
+        #[serde(default)]
         file_name: String,
+        #[serde(default = "default_octet_stream_mime")]
         mime_type: String,
+        #[serde(default)]
         size_bytes: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        caption: Option<String>,
     },
     Encrypted(EncryptedEnvelope),
 }
@@ -196,6 +217,68 @@ mod tests {
                 assert!(entities.is_empty());
             }
             _ => panic!("Expected MessageContent::Text variant"),
+        }
+    }
+
+    #[test]
+    fn test_document_and_audio_caption_roundtrip_and_backward_compat() {
+        let doc = MessageContent::Document {
+            file_id: "fid_doc_1".to_string(),
+            file_name: "release-notes.pdf".to_string(),
+            mime_type: "application/pdf".to_string(),
+            size_bytes: 4096,
+            caption: Some("Please review section 2".to_string()),
+        };
+        let encoded_doc = serde_json::to_value(&doc).expect("serialize Document");
+        assert_eq!(encoded_doc["data"]["caption"], "Please review section 2");
+        let decoded_doc: MessageContent =
+            serde_json::from_value(encoded_doc).expect("deserialize Document");
+        assert_eq!(decoded_doc, doc);
+
+        let legacy_doc: MessageContent = serde_json::from_value(serde_json::json!({
+            "type": "Document",
+            "data": {
+                "file_id": "fid_doc_legacy",
+                "file_name": "legacy.txt",
+                "mime_type": "text/plain",
+                "size_bytes": 128
+            }
+        }))
+        .expect("deserialize legacy Document without caption");
+        match legacy_doc {
+            MessageContent::Document { caption, .. } => assert_eq!(caption, None),
+            other => panic!("Expected Document, got {other:?}"),
+        }
+
+        let audio = MessageContent::Audio {
+            file_id: "fid_aud_1".to_string(),
+            duration: 95,
+            title: Some("Field Recording".to_string()),
+            performer: Some("Fabushi Studio".to_string()),
+            caption: Some("Recorded at 44.1kHz".to_string()),
+        };
+        let encoded_audio = serde_json::to_value(&audio).expect("serialize Audio");
+        assert_eq!(encoded_audio["data"]["caption"], "Recorded at 44.1kHz");
+        let decoded_audio: MessageContent =
+            serde_json::from_value(encoded_audio).expect("deserialize Audio");
+        assert_eq!(decoded_audio, audio);
+
+        let legacy_audio: MessageContent = serde_json::from_value(serde_json::json!({
+            "type": "Audio",
+            "data": {
+                "file_id": "fid_aud_legacy",
+                "duration_seconds": 30
+            }
+        }))
+        .expect("deserialize legacy Audio without caption");
+        match legacy_audio {
+            MessageContent::Audio {
+                duration, caption, ..
+            } => {
+                assert_eq!(duration, 30);
+                assert_eq!(caption, None);
+            }
+            other => panic!("Expected Audio, got {other:?}"),
         }
     }
 }

@@ -168,13 +168,45 @@ public struct FabushiWalletAndPremiumView: View {
                 .disabled(viewModel.isRestoringPurchases)
                 .accessibilityIdentifier(FabushiAccessibilityIDs.Settings.storeKitRestoreButton)
 
+                if let verifiedIap = viewModel.lastVerifiedIapReceipt {
+                    Label(
+                        locale == .zhHans
+                            ? "服务器已校验 StoreKit 2 凭据：\(verifiedIap.productId)（\(verifiedIap.transactionId)）"
+                            : "Server verified StoreKit 2 receipt: \(verifiedIap.productId) (\(verifiedIap.transactionId))",
+                        systemImage: "checkmark.shield.fill"
+                    )
+                    .fabushiFont(.caption)
+                    .foregroundStyle(theme.successColor)
+                    .accessibilityIdentifier("fabushi.v271.economy.verifiedIapBadge")
+                }
+
                 if let status = viewModel.lastStoreKitStatusMessage, !status.isEmpty {
                     Text(status)
                         .fabushiFont(.caption)
                         .foregroundStyle(theme.textSecondary)
                 }
 
-                // ALWAYS surface honest BLK-04 StoreKit 2 server receipt binding disclosure!
+                Button {
+                    viewModel.router.navigate(to: .billing(section: nil), coordinator: viewModel.coordinator)
+                } label: {
+                    HStack {
+                        Label(
+                            locale == .zhHans ? "打开订阅、配额双环与关联账号中心" : "Open Subscriptions, Usage Rings & Link Providers",
+                            systemImage: "gauge.with.dots.needle.67percent"
+                        )
+                        .fabushiFont(.subheadline)
+                        .foregroundStyle(theme.accentColor)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .fabushiFont(.caption)
+                            .foregroundStyle(theme.textMuted)
+                    }
+                    .fabushiMinimumTouchTarget()
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("fabushi.v271.economy.openBillingCenterButton")
+
+                // Retain canonical StoreKit disclosure banner ID while wired to POST /api/v1/billing/iap/verify
                 VStack(alignment: .leading, spacing: 4) {
                     Label(
                         FabushiPlatformStrings.text(.economyStoreKitDisclosureTitle, locale: locale),

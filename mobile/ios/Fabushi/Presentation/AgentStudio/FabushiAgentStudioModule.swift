@@ -120,4 +120,20 @@ public final class FabushiAgentStudioModule: AgentStudioModuleProviding {
             )
         )
     }
+
+    public func makeWorkflowsStudioView(
+        workflowId: String?,
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView {
+        installLogoutCleanup(on: coordinator)
+        return AnyView(
+            FabushiWorkflowsStudioView(
+                initialWorkflowId: workflowId,
+                coordinator: coordinator,
+                router: router,
+                cleanupHub: logoutCleanupHub
+            )
+        )
+    }
 }

@@ -19,6 +19,13 @@ public final class FabushiMcpViewModel {
     public var remoteTools: [FabushiJSONValue] = []
     public var localRegistryTools: [FabushiMcpLocalToolDTO] = []
     public var auditRecords: [FabushiMcpToolAuditRecordDTO] = []
+    public var connectors: [FabushiMcpConnectorDTO] = []
+    public var connectedRemoteConnectorCount: Int = 0
+    public var exposedConnectorToolCount: Int = 0
+    public var lastConnectorCallResult: FabushiMcpConnectorToolCallResultDTO?
+    public var isCallingConnectorTool: Bool = false
+    public var serverAuditTotal: Int = 0
+    public var activeSectionFilter: FabushiMcpConsoleSectionFilter = .all
 
     // Audit filters
     public var auditSearchQuery: String = ""
@@ -97,6 +104,12 @@ public final class FabushiMcpViewModel {
         remoteTools = []
         localRegistryTools = []
         auditRecords = []
+        connectors = []
+        connectedRemoteConnectorCount = 0
+        exposedConnectorToolCount = 0
+        lastConnectorCallResult = nil
+        isCallingConnectorTool = false
+        serverAuditTotal = 0
         auditSearchQuery = ""
         selectedAuditScope = nil
         auditStatusFilter = .all
@@ -122,6 +135,7 @@ public final class FabushiMcpViewModel {
         await loadLocalRegistryTools()
         await loadGrants()
         await loadServers()
+        await loadConnectors()
         await loadAuditLog()
     }
 
@@ -353,7 +367,91 @@ public final class FabushiMcpViewModel {
         }
     }
 
-    // MARK: - Redacted Tool Audit Log (Graceful `mcp.listAudit` Probe + Real Local Approval Ledger)
+    // MARK: - v2.7.1 Official MCP Connectors Gateway (`mcp.listConnectors`, `mcp.callConnectorTool`)
+
+    public func loadConnectors() async {
+        guard coordinator.isStarted else { return }
+        guard case .authenticated = coordinator.authState else {
+            connectors = []
+            connectedRemoteConnectorCount = 0
+            exposedConnectorToolCount = 0
+            return
+        }
+        do {
+            let inventory: FabushiMcpConnectorsInventoryResponse = try await coordinator.dispatchFenced(
+                method: FabushiRPCNamespace.mcp.method("listConnectors"),
+                params: FabushiEmptyParams()
+            )
+            connectors = inventory.connectors
+            connectedRemoteConnectorCount = inventory.connectedRemoteCount
+            exposedConnectorToolCount = inventory.exposedToolCount
+        } catch let hostError as FabushiHostError {
+            if case .notFound = hostError {
+                connectors = []
+                connectedRemoteConnectorCount = 0
+                exposedConnectorToolCount = 0
+                return
+            }
+            if case .unknownCommand = hostError {
+                connectors = []
+                connectedRemoteConnectorCount = 0
+                exposedConnectorToolCount = 0
+                return
+            }
+            handleError(hostError, silentOffline: true)
+        } catch {
+            handleError(error, silentOffline: true)
+        }
+    }
+
+    public func refreshConnectors() async {
+        await loadConnectors()
+    }
+
+    @discardableResult
+    public func callConnectorTool(
+        connector: String,
+        toolName: String,
+        arguments: FabushiJSONValue = .object([:])
+    ) async -> FabushiMcpConnectorToolCallResultDTO? {
+        guard coordinator.isStarted else { return nil }
+        let trimmedConnector = connector.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedTool = toolName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedConnector.isEmpty, !trimmedTool.isEmpty else {
+            lastErrorMessage = "Connector and tool name are required."
+            return nil
+        }
+        isCallingConnectorTool = true
+        defer { isCallingConnectorTool = false }
+        do {
+            let result: FabushiMcpConnectorToolCallResultDTO = try await coordinator.dispatchFenced(
+                method: FabushiRPCNamespace.mcp.method("callConnectorTool"),
+                params: FabushiMcpCallConnectorToolRequest(
+                    connector: trimmedConnector,
+                    toolName: trimmedTool,
+                    arguments: arguments
+                )
+            )
+            lastConnectorCallResult = result
+            lastErrorMessage = nil
+            await loadAuditLog()
+            return result
+        } catch {
+            handleError(error)
+            return nil
+        }
+    }
+
+    public func handleDomainEvent(_ event: FabushiDomainEvent) {
+        guard event.generation >= coordinator.accountScopeGeneration else { return }
+        if case .mcpToolsListChanged = event.kind {
+            Task { @MainActor [weak self] in
+                await self?.loadConnectors()
+            }
+        }
+    }
+
+    // MARK: - Redacted Tool Audit Log (Real v2.7.1 `mcp.listAudit` + Graceful 404 Fallback + Local Approval Ledger)
 
     private struct AuditListRequest: Encodable, Sendable {
         let limit: Int
@@ -366,25 +464,39 @@ public final class FabushiMcpViewModel {
         }
     }
 
-    /// Honestly probes server-side `mcp.listAudit` when authenticated; if the frozen host returns
-    /// `.unknownCommand` (scheduled for M6), sets `isServerAuditPendingM6 = true` and loads real
-    /// local SQLite approval ledger records redacted through `FabushiMcpAuditRedactor` — NEVER fabricating fake rows!
+    /// Loads live server-side `mcp.listAudit` (`GET /api/v1/mcp/audit?limit=N` returning `{ "entries": [...], "total": N }`)
+    /// when authenticated; gracefully falls back (`isServerAuditPendingM6 = true`) if connected to an older server
+    /// returning 404 / `unknownCommand` / `upstreamNotImplemented` — NEVER fabricating fake rows!
     public func loadAuditLog(limit: Int = 50) async {
         guard coordinator.isStarted else { return }
         var combined: [FabushiMcpToolAuditRecordDTO] = []
 
         if case .authenticated = coordinator.authState {
             do {
-                let serverRecords: [FabushiMcpToolAuditRecordDTO] = try await coordinator.dispatchFenced(
+                let rawValue: FabushiJSONValue = try await coordinator.dispatchFenced(
                     method: FabushiRPCNamespace.mcp.method("listAudit"),
                     params: AuditListRequest(limit: limit)
                 )
+                let rawData = Data(rawValue.toJSONString().utf8)
+                let serverRecords: [FabushiMcpToolAuditRecordDTO]
+                if let envelope = try? JSONDecoder().decode(FabushiMcpAuditListResponse.self, from: rawData) {
+                    serverRecords = envelope.entries
+                    serverAuditTotal = envelope.total
+                } else if let bareList = try? JSONDecoder().decode([FabushiMcpToolAuditRecordDTO].self, from: rawData) {
+                    serverRecords = bareList
+                    serverAuditTotal = bareList.count
+                } else {
+                    serverRecords = []
+                    serverAuditTotal = 0
+                }
                 isServerAuditPendingM6 = false
                 combined.append(contentsOf: serverRecords.map { FabushiMcpAuditRedactor.redactRecord($0) })
             } catch let hostError as FabushiHostError {
-                if case .unknownCommand = hostError {
+                switch hostError {
+                case .unknownCommand, .notFound, .upstreamNotImplemented:
                     isServerAuditPendingM6 = true
-                } else {
+                    serverAuditTotal = 0
+                default:
                     handleError(hostError, silentOffline: true)
                 }
             } catch {
@@ -392,6 +504,7 @@ public final class FabushiMcpViewModel {
             }
         } else {
             isServerAuditPendingM6 = true
+            serverAuditTotal = 0
         }
 
         // Supplement with real local SQLite approval ledger entries (zero fake rows).

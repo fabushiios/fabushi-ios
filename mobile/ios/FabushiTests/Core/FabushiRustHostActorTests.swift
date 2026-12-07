@@ -12,7 +12,7 @@ final class FabushiRustHostActorTests: XCTestCase, @unchecked Sendable {
     }
 
     func testLifecyclePingUnknownCommandEmptyChatsAndPostShutdownClosed() async throws {
-        XCTAssertEqual(FabushiRPCNamespace.allCases.count, 33)
+        XCTAssertEqual(FabushiRPCNamespace.allCases.count, 42)
 
         let dir = try makeTempDir("lifecycle")
         defer { try? FileManager.default.removeItem(at: dir) }

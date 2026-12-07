@@ -372,6 +372,18 @@ public enum FabushiMessagingStrings: Sendable {
         case storiesViewsCountFormat
         case instantViewOpenInSafariAction
         case instantViewTextSizeLabel
+
+        // v2.6.2 Captions, Unified Voice Capture + Explicit STT & Streaming Bot Drafts
+        case attachmentCaptionPlaceholder
+        case attachmentSendWithCaptionTitle
+        case voiceClickToRecordHint
+        case voiceTapToStopHint
+        case voiceShortOrSilentGuard
+        case voiceTranscribeOnDeviceAction
+        case voiceTranscribeServerOptInAction
+        case voiceTranscribingLabel
+        case voiceTranscriptPreviewLabel
+        case streamingDraftBadge
     }
 
     public static func localized(_ key: Key, locale: FabushiLocale) -> String {
@@ -737,6 +749,16 @@ public enum FabushiMessagingStrings: Sendable {
         case .storiesViewsCountFormat: return "%d views"
         case .instantViewOpenInSafariAction: return "Open in Safari"
         case .instantViewTextSizeLabel: return "Text Size"
+        case .attachmentCaptionPlaceholder: return "Add a caption..."
+        case .attachmentSendWithCaptionTitle: return "Send Attachment"
+        case .voiceClickToRecordHint: return "Tap or hold to record"
+        case .voiceTapToStopHint: return "Hands-free recording"
+        case .voiceShortOrSilentGuard: return "Recording too short or silent"
+        case .voiceTranscribeOnDeviceAction: return "Transcribe on Device"
+        case .voiceTranscribeServerOptInAction: return "Use Server Transcription"
+        case .voiceTranscribingLabel: return "Transcribing..."
+        case .voiceTranscriptPreviewLabel: return "Transcript Preview"
+        case .streamingDraftBadge: return "Streaming"
         }
     }
 
@@ -1085,6 +1107,16 @@ public enum FabushiMessagingStrings: Sendable {
         case .storiesViewsCountFormat: return "%d 次查看"
         case .instantViewOpenInSafariAction: return "在浏览器中打开"
         case .instantViewTextSizeLabel: return "字号"
+        case .attachmentCaptionPlaceholder: return "添加说明文字…"
+        case .attachmentSendWithCaptionTitle: return "发送附件"
+        case .voiceClickToRecordHint: return "轻点或按住录音"
+        case .voiceTapToStopHint: return "免提录音中"
+        case .voiceShortOrSilentGuard: return "录音时间过短或无声音"
+        case .voiceTranscribeOnDeviceAction: return "设备端离线转写"
+        case .voiceTranscribeServerOptInAction: return "使用云端语音转写"
+        case .voiceTranscribingLabel: return "正在转写…"
+        case .voiceTranscriptPreviewLabel: return "转写预览"
+        case .streamingDraftBadge: return "实时生成中"
         }
     }
 }

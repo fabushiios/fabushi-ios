@@ -434,3 +434,18 @@ pub fn outbox_event_to_host_event(ev: &OutboxStatusEvent) -> (String, Value) {
         }),
     )
 }
+
+// ============================================================================
+// Additive v2.6.0–v2.7.1 Host Event Type Constants (Matching FabushiDomainEvent)
+// ============================================================================
+
+pub const EVENT_CALLBACK_QUERY_ANSWERED: &str = "callbackQueryAnswered";
+pub const EVENT_GROUP_CALL_UPDATED: &str = "groupCallUpdated";
+pub const EVENT_SECRET_CHAT_UPDATED: &str = "secretChatUpdated";
+pub const EVENT_USER_CREATION_CHANGED: &str = "userCreationChanged";
+pub const EVENT_PUBLIC_CATALOG_CHANGED: &str = "publicCatalogChanged";
+pub const EVENT_WORKFLOW_RUN_UPDATED: &str = "workflowRunUpdated";
+pub const EVENT_MCP_TOOLS_LIST_CHANGED: &str = "mcpToolsListChanged";
+pub const EVENT_ADMIN_LOG_ENTRY_ADDED: &str = "adminLogEntryAdded";
+pub const EVENT_JOIN_REQUEST_UPDATED: &str = "joinRequestUpdated";
+

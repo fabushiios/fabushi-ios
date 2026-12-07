@@ -1590,4 +1590,92 @@ public final class FabushiMessagingHostClient {
             params: Params(chat_id: chatId)
         )
     }
+
+    // MARK: - 11. `imV2.*` (v2.6.0–v2.6.2 IM Parity Extensions)
+
+    public func translateMessage(
+        chatId: Int64? = nil,
+        messageId: Int64? = nil,
+        text: String? = nil,
+        toLang: String
+    ) async throws -> FabushiJSONValue {
+        struct Params: Encodable, Sendable {
+            let chat_id: Int64?
+            let message_id: Int64?
+            let text: String?
+            let to_lang: String
+        }
+        return try await coordinator.dispatchFenced(
+            method: FabushiRPCNamespace.imV2.method("translate"),
+            params: Params(chat_id: chatId, message_id: messageId, text: text, to_lang: toLang)
+        )
+    }
+
+    /// Explicit user opt-in server speech-to-text transcription (`POST /api/v1/messages/transcribe`).
+    /// Never called automatically as a silent fallback when on-device `SFSpeechRecognizer` is unavailable.
+    public func transcribeVoiceServer(
+        fileId: String? = nil,
+        chatId: Int64? = nil,
+        messageId: Int64? = nil,
+        language: String? = nil
+    ) async throws -> String {
+        struct Params: Encodable, Sendable {
+            let file_id: String?
+            let chat_id: Int64?
+            let message_id: Int64?
+            let language: String?
+        }
+        let raw: FabushiJSONValue = try await coordinator.dispatchFenced(
+            method: FabushiRPCNamespace.imV2.method("transcribe"),
+            params: Params(file_id: fileId, chat_id: chatId, message_id: messageId, language: language)
+        )
+        return raw["text"]?.stringValue
+            ?? raw["transcript"]?.stringValue
+            ?? ""
+    }
+
+    public func fetchLinkPreview(url: String) async throws -> FabushiJSONValue {
+        struct Params: Encodable, Sendable { let url: String }
+        return try await coordinator.dispatchFenced(
+            method: FabushiRPCNamespace.imV2.method("linkPreview"),
+            params: Params(url: url)
+        )
+    }
+
+    public func fetchInstantViewV2(url: String) async throws -> FabushiJSONValue {
+        struct Params: Encodable, Sendable { let url: String }
+        return try await coordinator.dispatchFenced(
+            method: FabushiRPCNamespace.imV2.method("instantView"),
+            params: Params(url: url)
+        )
+    }
+
+    public func emitStreamingDraft(
+        chatId: Int64,
+        botUserId: UInt64,
+        draftId: Int64? = nil,
+        topicId: Int64? = nil,
+        text: String? = nil,
+        done: Bool = false
+    ) async throws -> FabushiJSONValue {
+        struct Params: Encodable, Sendable {
+            let chat_id: Int64
+            let bot_user_id: UInt64
+            let draft_id: Int64?
+            let topic_id: Int64?
+            let text: String?
+            let done: Bool
+        }
+        return try await coordinator.dispatchFenced(
+            method: FabushiRPCNamespace.imV2.method("streamingDraft"),
+            params: Params(
+                chat_id: chatId,
+                bot_user_id: botUserId,
+                draft_id: draftId,
+                topic_id: topicId,
+                text: text,
+                done: done
+            )
+        )
+    }
 }

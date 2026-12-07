@@ -203,12 +203,32 @@ public struct FabushiComposerBarView: View {
     @State private var showReplyKeyboard: Bool = false
     @State private var validationErrorText: String? = nil
 
+    private struct PendingAttachmentDraft: Identifiable, Sendable {
+        let id = UUID()
+        let fileName: String
+        let mimeType: String
+        let data: Data
+        let isAudio: Bool
+        let durationSeconds: UInt32?
+        var caption: String
+    }
+
+    private struct PendingVoicePreview: Sendable {
+        let fileURL: URL
+        let data: Data
+        let durationSeconds: UInt32
+        let waveform5Bit: [UInt8]
+        let bars: [Double]
+        var uploadedFileId: String?
+    }
+
     // Attachment & Media Sheets
     @State private var isPhotoPickerPresented: Bool = false
     @State private var selectedPhotoPickerItem: PhotosPickerItem? = nil
     #if canImport(UIKit)
     @State private var pendingPhotoForEditor: UIImage? = nil
     #endif
+    @State private var pendingAttachmentDraft: PendingAttachmentDraft? = nil
     @State private var isDocumentPickerPresented: Bool = false
     @State private var isCameraPresented: Bool = false
     @State private var isLocationSheetPresented: Bool = false
@@ -220,8 +240,12 @@ public struct FabushiComposerBarView: View {
     @State private var isScheduleSheetPresented: Bool = false
     @State private var scheduledDate: Date = Date().addingTimeInterval(1800)
 
-    // Real AVFoundation Voice Recording & Hold/Slide-to-Cancel/Lock Gesture
+    // Real AVFoundation Unified Click/Hold Voice Recording + 5-Bit Waveform + Explicit STT
     @State private var voiceRecorder = VoiceRecorder()
+    @State private var voiceCaptureMachine = FabushiUnifiedVoiceCaptureStateMachine()
+    @State private var voiceTranscriber = OfflineSpeechTranscriber()
+    @State private var pendingVoicePreview: PendingVoicePreview? = nil
+    @State private var voiceMeterSyncTask: Task<Void, Never>? = nil
     @State private var locationService = LocationService()
     @State private var isVoiceRecordingLocked: Bool = false
     @State private var voiceDragOffset: CGSize = .zero
@@ -366,9 +390,11 @@ public struct FabushiComposerBarView: View {
 
             Divider().overlay(theme.separatorHairline)
 
-            // Main Composer Row (or Active Voice Recording HUD)
-            if voiceRecorder.isRecording {
+            // Main Composer Row (or Active Voice Recording HUD / Pre-Send Voice Preview)
+            if voiceRecorder.isRecording || voiceCaptureMachine.isRecording {
                 voiceRecordingActiveRow
+            } else if let voicePreview = pendingVoicePreview {
+                voicePreviewRow(preview: voicePreview)
             } else {
                 mainInputRow
             }
@@ -385,6 +411,16 @@ public struct FabushiComposerBarView: View {
             if store.slashCommands.isEmpty {
                 await store.refreshSlashCommands()
             }
+        }
+        .onDisappear {
+            voiceMeterSyncTask?.cancel()
+            voiceMeterSyncTask = nil
+            voiceTranscriber.cancel()
+            if let leftover = pendingVoicePreview {
+                try? FileManager.default.removeItem(at: leftover.fileURL)
+                pendingVoicePreview = nil
+            }
+            voiceCaptureMachine.reset()
         }
         .onChange(of: store.unsentDraftTextByChat[chatId]) { _, restoredDraft in
             // `D10-07`: Reflect failed-send draft restoration or remote draft sync when not mid-IME!
@@ -427,17 +463,19 @@ public struct FabushiComposerBarView: View {
                     onCancel: { pendingPhotoForEditor = nil },
                     onComplete: { _, jpegData in
                         pendingPhotoForEditor = nil
+                        let activeCaption = consumeActiveComposerCaption()
                         Task { @MainActor in
                             _ = await store.uploadAndSendAttachment(
                                 chatId: chatId,
                                 fileName: "photo-\(Int(Date().timeIntervalSince1970)).jpg",
                                 mimeType: "image/jpeg",
                                 data: jpegData,
+                                caption: activeCaption,
                                 topicId: store.activeTopicIdByChat[chatId],
                                 contentBuilder: { uploaded in
                                     .photo(
                                         fileId: uploaded.fileId,
-                                        caption: nil,
+                                        caption: activeCaption,
                                         width: uploaded.width ?? UInt32(img.size.width),
                                         height: uploaded.height ?? UInt32(img.size.height)
                                     )
@@ -472,6 +510,9 @@ public struct FabushiComposerBarView: View {
             )
         }
         #endif
+        .sheet(item: $pendingAttachmentDraft) { draft in
+            attachmentCaptionSheet(initialDraft: draft)
+        }
         .sheet(isPresented: $isStickerPickerPresented) {
             FabushiStickersAndGifsPickerView(
                 chatId: chatId,
@@ -743,7 +784,7 @@ public struct FabushiComposerBarView: View {
         .padding(.vertical, 8)
     }
 
-    // MARK: - Real `AVFoundation` Voice Hold / Slide-to-Cancel / Lock Gesture
+    // MARK: - Unified Click-to-Toggle + Press-and-Hold `AVFoundation` Voice Capture + 5-Bit Waveform + Explicit STT
 
     private var voiceHoldRecordButton: some View {
         Image(systemName: "mic.fill")
@@ -755,87 +796,304 @@ public struct FabushiComposerBarView: View {
                 DragGesture(minimumDistance: 0)
                     .onChanged { value in
                         voiceDragOffset = value.translation
-                        if !voiceRecorder.isRecording && !didCancelVoiceGesture {
-                            triggerImpactHaptic(.medium)
-                            Task { @MainActor in
-                                await voiceRecorder.start()
-                                if let err = voiceRecorder.errorMessage {
-                                    validationErrorText = err
-                                }
+                        if !voiceCaptureMachine.isRecording && !voiceRecorder.isRecording && !didCancelVoiceGesture {
+                            if voiceCaptureMachine.pressDown() {
+                                startVoiceRecordingSession()
                             }
-                        } else if voiceRecorder.isRecording && !isVoiceRecordingLocked {
-                            if value.translation.width <= -72 {
+                        } else if voiceCaptureMachine.isRecording && !voiceCaptureMachine.isHandsFreeLocked {
+                            let action = voiceCaptureMachine.dragChanged(translation: value.translation)
+                            if action == .cancelled {
                                 didCancelVoiceGesture = true
+                                #if canImport(UIKit)
                                 triggerImpactHaptic(.light)
-                                voiceRecorder.cancel()
-                            } else if value.translation.height <= -56 {
+                                #endif
+                                cancelActiveVoiceRecording()
+                            } else if action == .remainLocked {
                                 isVoiceRecordingLocked = true
+                                #if canImport(UIKit)
                                 triggerImpactHaptic(.rigid)
+                                #endif
                             }
                         }
                     }
-                    .onEnded { _ in
+                    .onEnded { value in
                         defer {
                             voiceDragOffset = .zero
                             didCancelVoiceGesture = false
                         }
-                        guard voiceRecorder.isRecording, !isVoiceRecordingLocked else { return }
-                        finishAndSendVoiceRecording()
+                        let action = voiceCaptureMachine.pressUp(
+                            recordedDuration: TimeInterval(voiceRecorder.elapsedSeconds),
+                            translation: value.translation
+                        )
+                        switch action {
+                        case .lockClickToRecord:
+                            isVoiceRecordingLocked = true
+                            #if canImport(UIKit)
+                            triggerImpactHaptic(.light)
+                            #endif
+                        case .remainLocked:
+                            isVoiceRecordingLocked = true
+                        case .discardShortOrSilent:
+                            cancelActiveVoiceRecording()
+                            validationErrorText = theme.messagingString(.voiceShortOrSilentGuard)
+                        case .sendRecording:
+                            isVoiceRecordingLocked = false
+                            finishAndSendVoiceRecording()
+                        case .cancelled, .none:
+                            break
+                        }
                     }
             )
-            .accessibilityLabel(theme.messagingString(.composerVoiceRecordHint))
+            .accessibilityLabel(theme.messagingString(.voiceClickToRecordHint))
+            .accessibilityAction(named: Text(theme.messagingString(.voiceClickToRecordHint))) {
+                if voiceCaptureMachine.toggleHandsFreeRecording() {
+                    isVoiceRecordingLocked = true
+                    startVoiceRecordingSession()
+                }
+            }
             .accessibilityIdentifier(FabushiAccessibilityIDs.Composer.voiceRecordButton)
     }
 
     private var voiceRecordingActiveRow: some View {
-        HStack(spacing: 12) {
-            Circle()
-                .fill(theme.destructiveColor)
-                .frame(width: 10, height: 10)
-
-            Text(formatElapsed(voiceRecorder.elapsedSeconds))
-                .fabushiFont(.subheadline)
-                .fontWeight(.semibold)
-                .monospacedDigit()
-                .foregroundStyle(theme.textPrimary)
-
-            Text(
-                isVoiceRecordingLocked
+        let liveBars = live5BitPreviewBars()
+        let statusHint: String = {
+            switch voiceCaptureMachine.mode {
+            case .clickLocked:
+                return theme.messagingString(.voiceTapToStopHint)
+            case .holdLocked:
+                return theme.messagingString(.composerRecordingLocked)
+            default:
+                return isVoiceRecordingLocked
                     ? theme.messagingString(.composerRecordingLocked)
                     : theme.messagingString(.composerSlideToCancel)
-            )
-            .fabushiFont(.caption)
-            .foregroundStyle(theme.textSecondary)
-            .lineLimit(1)
-
-            Spacer()
-
-            Button(role: .destructive) {
-                isVoiceRecordingLocked = false
-                voiceRecorder.cancel()
-            } label: {
-                Image(systemName: "trash")
-                    .fabushiFont(.body)
-                    .foregroundStyle(theme.destructiveColor)
-                    .fabushiMinimumTouchTarget()
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(theme.localized("hig.common.cancel"))
+        }()
 
-            Button {
-                isVoiceRecordingLocked = false
-                finishAndSendVoiceRecording()
-            } label: {
-                Image(systemName: "arrow.up.circle.fill")
-                    .fabushiFont(.title2)
-                    .foregroundStyle(theme.accentColor)
-                    .fabushiMinimumTouchTarget()
+        return VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(theme.destructiveColor)
+                    .frame(width: 10, height: 10)
+
+                Text(formatElapsed(voiceRecorder.elapsedSeconds))
+                    .fabushiFont(.subheadline)
+                    .fontWeight(.semibold)
+                    .monospacedDigit()
+                    .foregroundStyle(theme.textPrimary)
+
+                // Live 5-bit quantized waveform preview bars
+                HStack(alignment: .center, spacing: 2) {
+                    ForEach(Array(liveBars.enumerated()), id: \.offset) { _, level in
+                        Capsule()
+                            .fill(theme.accentColor)
+                            .frame(width: 2.5, height: max(4, CGFloat(level) * 20))
+                    }
+                }
+                .frame(height: 22)
+                .accessibilityHidden(true)
+
+                Spacer(minLength: 4)
+
+                Button(role: .destructive) {
+                    cancelActiveVoiceRecording()
+                } label: {
+                    Image(systemName: "trash")
+                        .fabushiFont(.body)
+                        .foregroundStyle(theme.destructiveColor)
+                        .fabushiMinimumTouchTarget()
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(theme.localized("hig.common.cancel"))
+
+                if isVoiceRecordingLocked || voiceCaptureMachine.isHandsFreeLocked {
+                    Button {
+                        stopVoiceRecordingForPreview()
+                    } label: {
+                        Image(systemName: "waveform.and.magnifyingglass")
+                            .fabushiFont(.body)
+                            .foregroundStyle(theme.accentColor)
+                            .fabushiMinimumTouchTarget()
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(theme.messagingString(.voiceTranscribeOnDeviceAction))
+                    .accessibilityIdentifier("fabushi.v271.voiceStopForPreviewButton")
+                }
+
+                Button {
+                    let releaseAction = voiceCaptureMachine.isHandsFreeLocked
+                        ? voiceCaptureMachine.finishLockedRecording(recordedDuration: TimeInterval(voiceRecorder.elapsedSeconds))
+                        : .sendRecording
+                    isVoiceRecordingLocked = false
+                    if releaseAction == .discardShortOrSilent {
+                        cancelActiveVoiceRecording()
+                        validationErrorText = theme.messagingString(.voiceShortOrSilentGuard)
+                    } else {
+                        finishAndSendVoiceRecording()
+                    }
+                } label: {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .fabushiFont(.title2)
+                        .foregroundStyle(theme.accentColor)
+                        .fabushiMinimumTouchTarget()
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(theme.messagingString(.composerSendAction))
             }
-            .buttonStyle(.plain)
-            .accessibilityLabel(theme.messagingString(.composerSendAction))
+
+            Text(statusHint)
+                .fabushiFont(.caption2)
+                .foregroundStyle(theme.textSecondary)
+                .lineLimit(1)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
+        .accessibilityIdentifier("fabushi.v271.voiceRecordingRow")
+    }
+
+    private func voicePreviewRow(preview: PendingVoicePreview) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Button(role: .destructive) {
+                    discardPendingVoicePreview()
+                } label: {
+                    Image(systemName: "trash")
+                        .fabushiFont(.body)
+                        .foregroundStyle(theme.destructiveColor)
+                        .fabushiMinimumTouchTarget()
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(theme.localized("hig.common.cancel"))
+
+                VStack(alignment: .leading, spacing: 4) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "waveform")
+                            .fabushiFont(.caption)
+                            .foregroundStyle(theme.accentColor)
+                        Text(formatElapsed(Int(preview.durationSeconds)))
+                            .fabushiFont(.caption)
+                            .fontWeight(.semibold)
+                            .monospacedDigit()
+                            .foregroundStyle(theme.textPrimary)
+
+                        HStack(alignment: .center, spacing: 2) {
+                            ForEach(Array(preview.bars.prefix(24).enumerated()), id: \.offset) { _, level in
+                                Capsule()
+                                    .fill(theme.accentColor.opacity(0.85))
+                                    .frame(width: 2.5, height: max(4, CGFloat(level) * 18))
+                            }
+                        }
+                        .frame(height: 18)
+                        .accessibilityHidden(true)
+                    }
+
+                    // Explicit On-Device SFSpeechRecognizer / Opt-In Server STT Status
+                    switch voiceCaptureMachine.sttState {
+                    case .idle:
+                        Button {
+                            runOnDeviceVoiceSTT(for: preview)
+                        } label: {
+                            Label(
+                                theme.messagingString(.voiceTranscribeOnDeviceAction),
+                                systemImage: "text.bubble"
+                            )
+                            .fabushiFont(.caption2)
+                            .foregroundStyle(theme.accentColor)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityIdentifier("fabushi.v271.voiceOnDeviceSTTButton")
+
+                    case .transcribingOnDevice, .transcribingServer:
+                        HStack(spacing: 6) {
+                            ProgressView().controlSize(.mini)
+                            Text(theme.messagingString(.voiceTranscribingLabel))
+                                .fabushiFont(.caption2)
+                                .foregroundStyle(theme.textSecondary)
+                        }
+
+                    case .ready(let transcript, _):
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(theme.messagingString(.voiceTranscriptPreviewLabel))
+                                .fabushiFont(.caption2)
+                                .foregroundStyle(theme.textMuted)
+                            Text(transcript)
+                                .fabushiFont(.caption)
+                                .foregroundStyle(theme.textPrimary)
+                                .lineLimit(3)
+                        }
+                        .accessibilityIdentifier("fabushi.v271.voiceTranscriptPreview")
+
+                    case .permissionDenied(let reason), .unavailable(let reason):
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text(reason)
+                                .fabushiFont(.caption2)
+                                .foregroundStyle(theme.textSecondary)
+                            // Explicit opt-in server STT — NEVER silently invoked when on-device fails!
+                            Button {
+                                runExplicitOptInServerVoiceSTT(for: preview)
+                            } label: {
+                                Label(
+                                    theme.messagingString(.voiceTranscribeServerOptInAction),
+                                    systemImage: "cloud"
+                                )
+                                .fabushiFont(.caption2)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(theme.accentColor)
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("fabushi.v271.voiceServerSTTOptInButton")
+                        }
+                    }
+                }
+
+                Spacer(minLength: 4)
+
+                Button {
+                    sendPendingVoicePreview(preview)
+                } label: {
+                    Image(systemName: "arrow.up.circle.fill")
+                        .fabushiFont(.title2)
+                        .foregroundStyle(theme.accentColor)
+                        .fabushiMinimumTouchTarget()
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(theme.messagingString(.composerSendAction))
+                .accessibilityIdentifier("fabushi.v271.voiceSendPreviewButton")
+            }
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .accessibilityIdentifier("fabushi.v271.voicePreviewRow")
+    }
+
+    private func attachmentCaptionSheet(initialDraft: PendingAttachmentDraft) -> some View {
+        FabushiAttachmentCaptionSheetView(
+            fileName: initialDraft.fileName,
+            mimeType: initialDraft.mimeType,
+            sizeBytes: UInt64(initialDraft.data.count),
+            isAudio: initialDraft.isAudio,
+            initialCaption: initialDraft.caption,
+            onCancel: {
+                pendingAttachmentDraft = nil
+            },
+            onSend: { finalCaption in
+                let draftToSend = PendingAttachmentDraft(
+                    fileName: initialDraft.fileName,
+                    mimeType: initialDraft.mimeType,
+                    data: initialDraft.data,
+                    isAudio: initialDraft.isAudio,
+                    durationSeconds: initialDraft.durationSeconds,
+                    caption: finalCaption
+                )
+                pendingAttachmentDraft = nil
+                if !composerText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+                   composerText.trimmingCharacters(in: .whitespacesAndNewlines) == initialDraft.caption {
+                    composerText = ""
+                }
+                Task { @MainActor in
+                    await sendPendingAttachmentDraft(draftToSend)
+                }
+            }
+        )
     }
 
     // MARK: - Formatting Strip, Reply Banner & Bot Reply Keyboard
@@ -1094,13 +1352,217 @@ public struct FabushiComposerBarView: View {
         }
     }
 
-    private func finishAndSendVoiceRecording() {
-        let samples = voiceRecorder.waveformSamples
+    private func consumeActiveComposerCaption() -> String? {
+        let trimmed = composerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return nil }
+        composerText = ""
+        draftSaveTask?.cancel()
+        return trimmed
+    }
+
+    private func live5BitPreviewBars() -> [Double] {
+        let raw = voiceCaptureMachine.liveSamples.isEmpty
+            ? voiceRecorder.waveformSamples
+            : voiceCaptureMachine.liveSamples
+        guard !raw.isEmpty else {
+            return Array(repeating: 0.12, count: 18)
+        }
+        let packed = WaveformCodec5Bit.encode(samples: raw)
+        if let decoded = try? WaveformCodec5Bit.decode(packed: packed) {
+            let floats = decoded.map { Double($0) / 31.0 }
+            return WaveformCodec5Bit.resample(samples: floats, targetCount: 18)
+        }
+        return WaveformCodec5Bit.resample(samples: raw, targetCount: 18)
+    }
+
+    private func startVoiceRecordingSession() {
+        validationErrorText = nil
+        #if canImport(UIKit)
+        triggerImpactHaptic(.medium)
+        #endif
+        voiceMeterSyncTask?.cancel()
+        Task { @MainActor in
+            await voiceRecorder.start()
+            if let err = voiceRecorder.errorMessage {
+                validationErrorText = err
+                isVoiceRecordingLocked = false
+                voiceCaptureMachine.cancel()
+                return
+            }
+            voiceMeterSyncTask = Task { @MainActor in
+                while !Task.isCancelled && voiceRecorder.isRecording {
+                    voiceCaptureMachine.updateMeter(
+                        elapsed: TimeInterval(voiceRecorder.elapsedSeconds),
+                        level: voiceRecorder.waveformLevel
+                    )
+                    try? await Task.sleep(nanoseconds: 60_000_000)
+                }
+            }
+        }
+    }
+
+    private func cancelActiveVoiceRecording() {
+        voiceMeterSyncTask?.cancel()
+        voiceMeterSyncTask = nil
+        isVoiceRecordingLocked = false
+        voiceCaptureMachine.cancel()
+        voiceRecorder.cancel()
+    }
+
+    private func stopVoiceRecordingForPreview() {
+        voiceMeterSyncTask?.cancel()
+        voiceMeterSyncTask = nil
+        isVoiceRecordingLocked = false
+        let samples = voiceCaptureMachine.liveSamples.isEmpty
+            ? voiceRecorder.waveformSamples
+            : voiceCaptureMachine.liveSamples
         let durationSeconds = UInt32(max(1, voiceRecorder.elapsedSeconds))
-        guard let result = voiceRecorder.stop() else { return }
+        guard let result = voiceRecorder.stop() else {
+            voiceCaptureMachine.cancel()
+            validationErrorText = theme.messagingString(.voiceShortOrSilentGuard)
+            return
+        }
+        let packedWaveform = WaveformCodec5Bit.encode(samples: samples)
+        let previewBars = WaveformCodec5Bit.resample(samples: samples.isEmpty ? [0.2, 0.5, 0.3] : samples, targetCount: 24)
+        voiceCaptureMachine.enterReview(durationSeconds: durationSeconds, samples: samples)
+        let preview = PendingVoicePreview(
+            fileURL: result.url,
+            data: result.data,
+            durationSeconds: durationSeconds,
+            waveform5Bit: packedWaveform,
+            bars: previewBars,
+            uploadedFileId: nil
+        )
+        pendingVoicePreview = preview
+        runOnDeviceVoiceSTT(for: preview)
+    }
+
+    private func runOnDeviceVoiceSTT(for preview: PendingVoicePreview) {
+        voiceCaptureMachine.setSTTState(.transcribingOnDevice)
+        let locale = theme.locale.foundationLocale
+        Task { @MainActor in
+            do {
+                let text = try await voiceTranscriber.transcribe(fileURL: preview.fileURL, locale: locale)
+                guard pendingVoicePreview?.fileURL == preview.fileURL else { return }
+                voiceCaptureMachine.setSTTState(.ready(transcript: text, source: .onDeviceAppleSpeech))
+            } catch let sttError as OfflineSpeechTranscriber.TranscriptionError {
+                guard pendingVoicePreview?.fileURL == preview.fileURL else { return }
+                switch sttError {
+                case .authorizationDenied:
+                    voiceCaptureMachine.setSTTState(.permissionDenied(sttError.localizedDescription))
+                case .recognizerUnavailable, .onDeviceRecognitionUnavailable, .emptyTranscript:
+                    voiceCaptureMachine.setSTTState(.unavailable(sttError.localizedDescription))
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                guard pendingVoicePreview?.fileURL == preview.fileURL else { return }
+                voiceCaptureMachine.setSTTState(.unavailable(error.localizedDescription))
+            }
+        }
+    }
+
+    private func runExplicitOptInServerVoiceSTT(for preview: PendingVoicePreview) {
+        voiceCaptureMachine.setSTTState(.transcribingServer)
+        let language = theme.locale == .zhHans ? "zh-Hans" : "en"
+        Task { @MainActor in
+            do {
+                let fileId: String
+                if let existingId = pendingVoicePreview?.uploadedFileId {
+                    fileId = existingId
+                } else {
+                    let uploaded = try await store.client.uploadMedia(
+                        filename: preview.fileURL.lastPathComponent,
+                        mimeType: "audio/mp4",
+                        dataB64: preview.data.base64EncodedString()
+                    )
+                    fileId = uploaded.fileId
+                    if var current = pendingVoicePreview, current.fileURL == preview.fileURL {
+                        current.uploadedFileId = fileId
+                        pendingVoicePreview = current
+                    }
+                }
+                let transcript = try await store.client.transcribeVoiceServer(
+                    fileId: fileId,
+                    chatId: chatId,
+                    language: language
+                )
+                guard pendingVoicePreview?.fileURL == preview.fileURL else { return }
+                let trimmed = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty {
+                    voiceCaptureMachine.setSTTState(.unavailable(theme.messagingString(.voiceShortOrSilentGuard)))
+                } else {
+                    voiceCaptureMachine.setSTTState(.ready(transcript: trimmed, source: .explicitServerSTT))
+                }
+            } catch {
+                guard pendingVoicePreview?.fileURL == preview.fileURL else { return }
+                voiceCaptureMachine.setSTTState(.unavailable(error.localizedDescription))
+            }
+        }
+    }
+
+    private func discardPendingVoicePreview() {
+        voiceTranscriber.cancel()
+        if let current = pendingVoicePreview {
+            try? FileManager.default.removeItem(at: current.fileURL)
+            pendingVoicePreview = nil
+        }
+        voiceCaptureMachine.reset()
+    }
+
+    private func sendPendingVoicePreview(_ preview: PendingVoicePreview) {
+        let transcriptCaption = voiceCaptureMachine.sttState.transcriptText?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveCaption = (transcriptCaption?.isEmpty == false) ? transcriptCaption : nil
+        voiceTranscriber.cancel()
+        pendingVoicePreview = nil
+        voiceCaptureMachine.reset()
+        let activeTopic = store.activeTopicIdByChat[chatId]
+        let fileName = preview.fileURL.lastPathComponent
+        defer { try? FileManager.default.removeItem(at: preview.fileURL) }
+
+        Task { @MainActor in
+            _ = await store.uploadAndSendAttachment(
+                chatId: chatId,
+                fileName: fileName,
+                mimeType: "audio/mp4",
+                data: preview.data,
+                caption: effectiveCaption,
+                topicId: activeTopic,
+                contentBuilder: { uploaded in
+                    .voice(
+                        FabushiVoiceItemPayload(
+                            fileId: uploaded.fileId,
+                            durationSeconds: uploaded.durationSeconds ?? preview.durationSeconds,
+                            waveform: preview.waveform5Bit,
+                            mimeType: "audio/mp4",
+                            sizeBytes: uploaded.sizeBytes
+                        )
+                    )
+                },
+                router: router,
+                isCompact: horizontalSizeClass == .compact,
+                locale: theme.locale
+            )
+        }
+    }
+
+    private func finishAndSendVoiceRecording() {
+        voiceMeterSyncTask?.cancel()
+        voiceMeterSyncTask = nil
+        let samples = voiceCaptureMachine.liveSamples.isEmpty
+            ? voiceRecorder.waveformSamples
+            : voiceCaptureMachine.liveSamples
+        let durationSeconds = UInt32(max(1, voiceRecorder.elapsedSeconds))
+        voiceCaptureMachine.reset()
+        guard let result = voiceRecorder.stop() else {
+            validationErrorText = theme.messagingString(.voiceShortOrSilentGuard)
+            return
+        }
         let packedWaveform = WaveformCodec5Bit.encode(samples: samples)
         let activeTopic = store.activeTopicIdByChat[chatId]
         let fileName = result.url.lastPathComponent
+        defer { try? FileManager.default.removeItem(at: result.url) }
 
         Task { @MainActor in
             _ = await store.uploadAndSendAttachment(
@@ -1137,11 +1599,13 @@ public struct FabushiComposerBarView: View {
             return
         }
         #endif
+        let activeCaption = consumeActiveComposerCaption()
         _ = await store.uploadAndSendAttachment(
             chatId: chatId,
             fileName: "video-\(Int(Date().timeIntervalSince1970)).mp4",
             mimeType: "video/mp4",
             data: data,
+            caption: activeCaption,
             topicId: store.activeTopicIdByChat[chatId],
             contentBuilder: { uploaded in
                 .video(
@@ -1149,7 +1613,7 @@ public struct FabushiComposerBarView: View {
                     duration: uploaded.durationSeconds ?? 0,
                     width: uploaded.width ?? 0,
                     height: uploaded.height ?? 0,
-                    caption: nil
+                    caption: activeCaption
                 )
             },
             router: router,
@@ -1166,18 +1630,43 @@ public struct FabushiComposerBarView: View {
         guard let data = try? Data(contentsOf: url), !data.isEmpty else { return }
         let fileName = url.lastPathComponent
         let mimeType = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
-        _ = await store.uploadAndSendAttachment(
-            chatId: chatId,
+        let isAudio = mimeType.lowercased().hasPrefix("audio/")
+        pendingAttachmentDraft = PendingAttachmentDraft(
             fileName: fileName,
             mimeType: mimeType,
             data: data,
+            isAudio: isAudio,
+            durationSeconds: nil,
+            caption: composerText.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+    }
+
+    private func sendPendingAttachmentDraft(_ draft: PendingAttachmentDraft) async {
+        let trimmedCaption = draft.caption.trimmingCharacters(in: .whitespacesAndNewlines)
+        let effectiveCaption = trimmedCaption.isEmpty ? nil : trimmedCaption
+        _ = await store.uploadAndSendAttachment(
+            chatId: chatId,
+            fileName: draft.fileName,
+            mimeType: draft.mimeType,
+            data: draft.data,
+            caption: effectiveCaption,
             topicId: store.activeTopicIdByChat[chatId],
             contentBuilder: { uploaded in
-                .document(
+                if draft.isAudio {
+                    return .audio(
+                        fileId: uploaded.fileId,
+                        duration: uploaded.durationSeconds ?? draft.durationSeconds ?? 0,
+                        title: draft.fileName,
+                        performer: nil,
+                        caption: effectiveCaption
+                    )
+                }
+                return .document(
                     fileId: uploaded.fileId,
-                    fileName: fileName,
-                    mimeType: mimeType,
-                    sizeBytes: uploaded.sizeBytes
+                    fileName: draft.fileName,
+                    mimeType: draft.mimeType,
+                    sizeBytes: uploaded.sizeBytes,
+                    caption: effectiveCaption
                 )
             },
             router: router,
@@ -1410,3 +1899,90 @@ private struct FabushiTodoCreatorSheetView: View {
         }
     }
 }
+
+// MARK: - v2.6.2 Document & Audio Attachment Caption Preview Sheet
+
+@MainActor
+private struct FabushiAttachmentCaptionSheetView: View {
+    let fileName: String
+    let mimeType: String
+    let sizeBytes: UInt64
+    let isAudio: Bool
+    let onCancel: () -> Void
+    let onSend: (String) -> Void
+
+    @Environment(FabushiTheme.self) private var injectedTheme: FabushiTheme?
+    @State private var caption: String
+
+    private var theme: FabushiTheme { injectedTheme ?? .default }
+
+    init(
+        fileName: String,
+        mimeType: String,
+        sizeBytes: UInt64,
+        isAudio: Bool,
+        initialCaption: String,
+        onCancel: @escaping () -> Void,
+        onSend: @escaping (String) -> Void
+    ) {
+        self.fileName = fileName
+        self.mimeType = mimeType
+        self.sizeBytes = sizeBytes
+        self.isAudio = isAudio
+        self.onCancel = onCancel
+        self.onSend = onSend
+        self._caption = State(initialValue: initialCaption)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    HStack(spacing: 12) {
+                        Image(systemName: isAudio ? "waveform.circle.fill" : "doc.fill")
+                            .fabushiFont(.title2)
+                            .foregroundStyle(theme.accentColor)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(fileName)
+                                .fabushiFont(.subheadline)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(theme.textPrimary)
+                                .lineLimit(2)
+                            Text("\(ByteCountFormatter.string(fromByteCount: Int64(sizeBytes), countStyle: .file)) • \(mimeType)")
+                                .fabushiFont(.caption2)
+                                .foregroundStyle(theme.textSecondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    .padding(.vertical, 4)
+                }
+
+                Section {
+                    TextField(
+                        theme.messagingString(.attachmentCaptionPlaceholder),
+                        text: $caption,
+                        axis: .vertical
+                    )
+                    .fabushiFont(.body)
+                    .lineLimit(1...5)
+                    .accessibilityIdentifier("fabushi.v271.attachmentCaptionField")
+                }
+            }
+            .navigationTitle(theme.messagingString(.attachmentSendWithCaptionTitle))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button(theme.localized("hig.common.cancel"), action: onCancel)
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(theme.messagingString(.composerSendAction)) {
+                        onSend(caption)
+                    }
+                    .accessibilityIdentifier("fabushi.v271.attachmentSendWithCaptionButton")
+                }
+            }
+        }
+    }
+}
+

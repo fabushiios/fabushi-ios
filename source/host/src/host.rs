@@ -300,6 +300,7 @@ pub struct FabushiAppHost {
     pub hermes: Arc<HermesEngine>,
     pub coding_store: Arc<Mutex<CodingStore>>,
     pub miniapp_db: Arc<Mutex<Connection>>,
+    pub fapp_core: Arc<crate::fapp_runtime::IosFappCore>,
     pub dharma_state: Arc<Mutex<FabushiClientState>>,
     pub action_registry: Arc<ActionRegistry>,
     pub messaging_engine: Arc<Mutex<MessagingEngine>>,
@@ -512,6 +513,14 @@ impl FabushiAppHost {
         fabushi_miniapp::storage::init_fabushi_tables(&miniapp_conn)
             .map_err(|e| format!("Failed to initialize fabushi_miniapp tables: {e}"))?;
 
+        let fapp_core = Arc::new(
+            crate::fapp_runtime::IosFappCore::open(storage_dir.clone(), "ios")
+                .map_err(|e| format!("Failed to open IosFappCore: {e}"))?,
+        );
+        if server_url_changed {
+            fapp_core.reset_account_sync_state();
+        }
+
         let dharma_state = Arc::new(Mutex::new(FabushiClientState::new(
             Utc::now().timestamp_millis() as f64,
         )));
@@ -598,6 +607,7 @@ impl FabushiAppHost {
             hermes,
             coding_store,
             miniapp_db: Arc::new(Mutex::new(miniapp_conn)),
+            fapp_core,
             dharma_state,
             action_registry,
             messaging_engine: Arc::new(Mutex::new(MessagingEngine::new())),
@@ -999,15 +1009,16 @@ impl FabushiAppHost {
         for fname in ["vault.db", "vault.db-wal", "vault.db-shm"] {
             let _ = std::fs::remove_file(self.storage_dir.join(fname));
         }
-        // 5. Wipe account-scoped tables in host_state.db (preserving accounts/settings/passcode/proxies/server_url)
+        // 5. Wipe account-scoped tables in host_state.db (including v271_kv_cache, preserving accounts/settings/passcode/proxies/server_url)
         let _ = self.host_db.clear_account_scoped_data();
+        self.fapp_core.reset_account_sync_state();
         // 6. Wipe RAM dedup store (aborting waiting in-flight followers), workspaces, and Tantivy index
         self.dedup_store.lock().clear_all();
         self.group_workspaces.lock().clear();
         let _ = self.search_engine.clear_all();
     }
 
-    /// Checkpoints all 5 SQLite WAL databases cleanly for iOS `0xdead10cc` background & shutdown safety.
+    /// Checkpoints all SQLite WAL databases cleanly for iOS `0xdead10cc` background & shutdown safety.
     pub fn checkpoint_all_wals(&self) -> HostResult<(i32, i32, i32)> {
         let host_ckpt = self.host_db.wal_checkpoint_truncate()?;
         let _ = self.client().local_store.wal_checkpoint_truncate();
@@ -1017,6 +1028,7 @@ impl FabushiAppHost {
             .miniapp_db
             .lock()
             .execute_batch("PRAGMA wal_checkpoint(TRUNCATE);");
+        let _ = self.fapp_core.wal_checkpoint_truncate();
         Ok(host_ckpt)
     }
 

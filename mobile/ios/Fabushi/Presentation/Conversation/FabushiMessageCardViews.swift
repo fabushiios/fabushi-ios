@@ -718,16 +718,16 @@ public struct FabushiMessageCardView: View {
     // MARK: - 3. 5-Bit Waveform Voice & Audio Card
 
     private var voiceCardView: some View {
-        let info: (fileId: String, duration: UInt32, waveform: [UInt8], title: String?) = {
+        let info: (fileId: String, duration: UInt32, waveform: [UInt8], title: String?, caption: String?) = {
             switch message.content {
             case .voice(let v):
-                return (v.fileId, v.durationSeconds, v.waveform, nil)
-            case .audio(let fid, let dur, let title, _):
-                return (fid, dur, [], title)
+                return (v.fileId, v.durationSeconds, v.waveform, nil, nil)
+            case .audio(let fid, let dur, let title, _, let caption):
+                return (fid, dur, [], title, caption)
             case .media(let media):
-                return (media.fileId, media.durationSeconds ?? 0, [], media.fileName)
+                return (media.fileId, media.durationSeconds ?? 0, [], media.fileName, media.caption)
             default:
-                return ("voice-\(message.messageId)", 0, [], nil)
+                return ("voice-\(message.messageId)", 0, [], nil, nil)
             }
         }()
 
@@ -832,6 +832,13 @@ public struct FabushiMessageCardView: View {
                 .padding(8)
                 .background(Color.black.opacity(0.12), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
+
+            if let caption = info.caption?.trimmingCharacters(in: .whitespacesAndNewlines), !caption.isEmpty {
+                Text(Self.attributedFormattedText(caption, entities: message.entities))
+                    .fabushiFont(.body)
+                    .foregroundStyle(bubbleTextColor)
+                    .accessibilityIdentifier("fabushi.v271.audioCaption")
+            }
         }
         .frame(minWidth: 210)
         .accessibilityIdentifier(FabushiAccessibilityIDs.Stage.mediaPlayerCard)
@@ -840,76 +847,85 @@ public struct FabushiMessageCardView: View {
     // MARK: - 4. File / Document Card (`D10-08` Authoritative Download Failure Toast)
 
     private var fileDocumentCardView: some View {
-        let info: (fileId: String, fileName: String, mimeType: String, sizeBytes: UInt64) = {
+        let info: (fileId: String, fileName: String, mimeType: String, sizeBytes: UInt64, caption: String?) = {
             switch message.content {
-            case .document(let fid, let name, let mime, let size):
-                return (fid, name, mime, size)
+            case .document(let fid, let name, let mime, let size, let caption):
+                return (fid, name, mime, size, caption)
             case .media(let media):
-                return (media.fileId, media.fileName ?? media.fileId, media.mimeType, media.sizeBytes)
+                return (media.fileId, media.fileName ?? media.fileId, media.mimeType, media.sizeBytes, media.caption)
             default:
-                return ("doc-\(message.messageId)", "attachment.bin", "application/octet-stream", 0)
+                return ("doc-\(message.messageId)", "attachment.bin", "application/octet-stream", 0, nil)
             }
         }()
 
-        return Button {
-            guard !isDownloadingFile else { return }
-            isDownloadingFile = true
-            Task { @MainActor in
-                let data = await store.downloadAttachment(
-                    fileId: info.fileId,
-                    fileName: info.fileName,
-                    chatId: chatId,
-                    router: router,
-                    isCompact: horizontalSizeClass == .compact,
-                    locale: theme.locale
-                )
-                isDownloadingFile = false
-                if data != nil {
-                    store.overlayController.openMediaLightbox(
-                        FabushiMediaViewerTarget(
-                            fileId: info.fileId,
-                            fileName: info.fileName,
-                            mimeType: info.mimeType,
-                            caption: nil,
-                            isVideo: false,
-                            chatId: chatId
-                        )
+        return VStack(alignment: .leading, spacing: 6) {
+            Button {
+                guard !isDownloadingFile else { return }
+                isDownloadingFile = true
+                Task { @MainActor in
+                    let data = await store.downloadAttachment(
+                        fileId: info.fileId,
+                        fileName: info.fileName,
+                        chatId: chatId,
+                        router: router,
+                        isCompact: horizontalSizeClass == .compact,
+                        locale: theme.locale
                     )
-                }
-            }
-        } label: {
-            HStack(spacing: 10) {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
-                        .fill(Color.black.opacity(0.14))
-                        .frame(width: 42, height: 42)
-                    if isDownloadingFile {
-                        ProgressView().controlSize(.small)
-                    } else {
-                        Image(systemName: "doc.fill")
-                            .fabushiFont(.headline)
-                            .foregroundStyle(bubbleTextColor)
+                    isDownloadingFile = false
+                    if data != nil {
+                        store.overlayController.openMediaLightbox(
+                            FabushiMediaViewerTarget(
+                                fileId: info.fileId,
+                                fileName: info.fileName,
+                                mimeType: info.mimeType,
+                                caption: info.caption,
+                                isVideo: false,
+                                chatId: chatId
+                            )
+                        )
                     }
                 }
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(info.fileName)
-                        .fabushiFont(.subheadline)
-                        .fontWeight(.semibold)
+            } label: {
+                HStack(spacing: 10) {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(Color.black.opacity(0.14))
+                            .frame(width: 42, height: 42)
+                        if isDownloadingFile {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "doc.fill")
+                                .fabushiFont(.headline)
+                                .foregroundStyle(bubbleTextColor)
+                        }
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(info.fileName)
+                            .fabushiFont(.subheadline)
+                            .fontWeight(.semibold)
+                            .foregroundStyle(bubbleTextColor)
+                            .lineLimit(1)
+                        Text("\(ByteCountFormatter.string(fromByteCount: Int64(info.sizeBytes), countStyle: .file)) • \(info.mimeType)")
+                            .fabushiFont(.caption2)
+                            .foregroundStyle(bubbleSecondaryTextColor)
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 4)
+                    Image(systemName: "arrow.down.circle")
+                        .fabushiFont(.body)
                         .foregroundStyle(bubbleTextColor)
-                        .lineLimit(1)
-                    Text("\(ByteCountFormatter.string(fromByteCount: Int64(info.sizeBytes), countStyle: .file)) • \(info.mimeType)")
-                        .fabushiFont(.caption2)
-                        .foregroundStyle(bubbleSecondaryTextColor)
-                        .lineLimit(1)
                 }
-                Spacer(minLength: 4)
-                Image(systemName: "arrow.down.circle")
+                .fabushiMinimumTouchTarget()
+            }
+            .buttonStyle(.plain)
+
+            if let caption = info.caption?.trimmingCharacters(in: .whitespacesAndNewlines), !caption.isEmpty {
+                Text(Self.attributedFormattedText(caption, entities: message.entities))
                     .fabushiFont(.body)
                     .foregroundStyle(bubbleTextColor)
+                    .accessibilityIdentifier("fabushi.v271.documentCaption")
             }
-            .fabushiMinimumTouchTarget()
         }
-        .buttonStyle(.plain)
     }
 
     // MARK: - 5. Sticker, 6. Album, 7. Location
@@ -1696,6 +1712,106 @@ public struct FabushiAgentThinkingBubbleView: View {
         }
         .padding(.horizontal, 12)
         .accessibilityIdentifier(FabushiAccessibilityIDs.Stage.streamingIndicator)
+    }
+}
+
+// MARK: - 15b. Streaming Bot Draft Bubble (`v2.6.2` `BotActivityChanged(streaming_draft)` + `LineReveal`)
+
+@MainActor
+public struct FabushiStreamingBotDraftBubbleView: View {
+    public let draft: FabushiStreamingBotDraft
+
+    @Environment(FabushiTheme.self) private var injectedTheme: FabushiTheme?
+    @Environment(\.accessibilityReduceMotion) private var systemReduceMotion
+
+    @State private var revealEngine = FabushiStreamingLineReveal()
+    @State private var displayedText: String = ""
+    @State private var cursorVisible: Bool = true
+
+    private var theme: FabushiTheme { injectedTheme ?? .default }
+
+    private var reduceMotion: Bool {
+        theme.effectiveReduceMotion(systemReduceMotion: systemReduceMotion)
+    }
+
+    public init(draft: FabushiStreamingBotDraft) {
+        self.draft = draft
+    }
+
+    public var body: some View {
+        HStack {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(spacing: 6) {
+                    Image(systemName: "sparkles")
+                        .fabushiFont(.caption2)
+                        .foregroundStyle(theme.accentColor)
+                        .accessibilityHidden(true)
+                    Text(theme.messagingString(.streamingDraftBadge))
+                        .fabushiFont(.caption2)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(theme.accentColor)
+                    Spacer(minLength: 8)
+                }
+
+                let textToRender = displayedText.isEmpty ? draft.text : displayedText
+                HStack(alignment: .lastTextBaseline, spacing: 2) {
+                    Text(FabushiMessageCardView.attributedFormattedText(textToRender, entities: []))
+                        .fabushiFont(.body)
+                        .foregroundStyle(theme.bubbleIncomingText)
+                        .textSelection(.enabled)
+
+                    if !reduceMotion {
+                        RoundedRectangle(cornerRadius: 1.5, style: .continuous)
+                            .fill(theme.accentColor)
+                            .frame(width: 2.5, height: 15)
+                            .opacity(cursorVisible ? 1.0 : 0.15)
+                            .accessibilityHidden(true)
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
+            .background(
+                theme.bubbleIncoming,
+                in: RoundedRectangle(cornerRadius: theme.bubbleCornerRadius, style: .continuous)
+            )
+            Spacer(minLength: 44)
+        }
+        .padding(.horizontal, 12)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("fabushi.v271.streamingDraftBubble")
+        .onAppear {
+            revealEngine.setReducedMotion(reduceMotion)
+            revealEngine.update(streamKey: draft.streamKey, text: draft.text)
+            displayedText = revealEngine.visibleText
+        }
+        .onChange(of: draft.text) { _, newText in
+            revealEngine.setReducedMotion(reduceMotion)
+            revealEngine.update(streamKey: draft.streamKey, text: newText)
+            if reduceMotion {
+                displayedText = revealEngine.visibleText
+            }
+        }
+        .onChange(of: reduceMotion) { _, reduced in
+            revealEngine.setReducedMotion(reduced)
+            displayedText = revealEngine.visibleText
+        }
+        .task(id: draft.streamKey) {
+            var tickCount = 0
+            while !Task.isCancelled {
+                try? await Task.sleep(nanoseconds: 16_000_000)
+                guard !Task.isCancelled else { break }
+                if revealEngine.needsAnimationFrame {
+                    displayedText = revealEngine.tick(dtMs: 16.0)
+                } else if displayedText != revealEngine.visibleText {
+                    displayedText = revealEngine.visibleText
+                }
+                tickCount += 1
+                if !reduceMotion && tickCount % 30 == 0 {
+                    cursorVisible.toggle()
+                }
+            }
+        }
     }
 }
 
