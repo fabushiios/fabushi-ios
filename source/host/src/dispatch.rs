@@ -19,6 +19,13 @@ use crate::handlers_platform::{
     handle_calls, handle_computers, handle_miniapp, handle_remote, handle_tailnet, handle_talk,
     handle_vault, handle_webmcp,
 };
+use crate::handlers_v271_billing::{handle_billing, handle_credentials, handle_integrations};
+use crate::handlers_v271_community::{handle_catalog, handle_community, handle_creations};
+use crate::handlers_v271_fapp::handle_fapp;
+use crate::handlers_v271_im::{
+    handle_chats_v271_extension, handle_im_v2, handle_messages_v271_extension,
+};
+use crate::handlers_v271_workflows::handle_workflows;
 use crate::host::FabushiAppHost;
 
 thread_local! {
@@ -128,11 +135,21 @@ fn dispatch_inner(
         "auth" => handle_auth(host, req_id, start_gen, action, params, generation_advanced),
         "vault" => handle_vault(host, req_id, action, params),
         "session" => handle_session(host, req_id, start_gen, action, params, generation_advanced),
-        "chats" => handle_chats(host, req_id, action, params),
+        "chats" => match handle_chats(host, req_id, action, params) {
+            Err(err) if err.code == "unknown_command" => {
+                handle_chats_v271_extension(host, req_id, action, params)
+            }
+            other => other,
+        },
         "folders" => handle_folders(host, req_id, action, params),
         "topics" => handle_topics(host, req_id, action, params),
         "contacts" => handle_contacts(host, req_id, action, params),
-        "messages" => handle_messages(host, req_id, action, params),
+        "messages" => match handle_messages(host, req_id, action, params) {
+            Err(err) if err.code == "unknown_command" => {
+                handle_messages_v271_extension(host, req_id, action, params)
+            }
+            other => other,
+        },
         "sync" => handle_sync(host, req_id, action, params),
         "outbox" => handle_outbox(host, req_id, action, params),
         "e2ee" => handle_e2ee(host, req_id, action, params),
@@ -157,6 +174,15 @@ fn dispatch_inner(
         "proxy" => handle_proxy(host, req_id, action, params),
         "push" => handle_push(host, req_id, action, params),
         "actions" => handle_actions(host, req_id, action, params),
+        "fapp" => handle_fapp(host, req_id, action, params),
+        "billing" => handle_billing(host, req_id, action, params),
+        "integrations" => handle_integrations(host, req_id, action, params),
+        "credentials" => handle_credentials(host, req_id, action, params),
+        "workflows" => handle_workflows(host, req_id, action, params),
+        "community" => handle_community(host, req_id, action, params),
+        "catalog" => handle_catalog(host, req_id, action, params),
+        "creations" => handle_creations(host, req_id, action, params),
+        "imV2" | "im_v2" => handle_im_v2(host, req_id, action, params),
         "generation" => {
             let val = handle_generation(host, req_id, action, params)?;
             *generation_advanced = true;

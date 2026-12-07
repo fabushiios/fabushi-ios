@@ -85,9 +85,42 @@ public protocol AgentStudioModuleProviding: AnyObject {
         coordinator: FabushiCoordinator,
         router: ShellNavigationRouter
     ) -> AnyView
+
+    func makeWorkflowsStudioView(
+        workflowId: String?,
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView
 }
 
-/// Implemented by Milestone M5 (`Presentation/RemoteComputer`, `MiniApps`, `Calls`, `Settings`, `Economy`).
+@MainActor
+public extension AgentStudioModuleProviding {
+    func makeWorkflowsStudioView(
+        workflowId: String?,
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView {
+        DefaultAgentStudioModuleProvider().makeWorkflowsStudioView(
+            workflowId: workflowId,
+            coordinator: coordinator,
+            router: router
+        )
+    }
+
+    func makeWorkflowsStudioView(
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView {
+        makeWorkflowsStudioView(
+            workflowId: nil,
+            coordinator: coordinator,
+            router: router
+        )
+    }
+}
+
+/// Implemented by Milestone M5 (`Presentation/RemoteComputer`, `MiniApps`, `Calls`, `Settings`, `Economy`)
+/// and extended in Milestone B (`Presentation/Billing`, `Presentation/MiniApps/OfflineFapp`).
 @MainActor
 public protocol PlatformModulesProviding: AnyObject {
     func makeRemoteComputerWorkbenchView(
@@ -141,6 +174,28 @@ public protocol PlatformModulesProviding: AnyObject {
         coordinator: FabushiCoordinator,
         router: ShellNavigationRouter
     ) -> AnyView
+
+    func makeBillingCenterView(
+        initialSection: String?,
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView
+
+    func makeConnectProviderSheet(
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView
+
+    func makeUsageRingsWidget(
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView
+
+    func makeOfflineFappStoreView(
+        appId: String?,
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView
 }
 
 @MainActor
@@ -150,6 +205,146 @@ public extension PlatformModulesProviding {
         router: ShellNavigationRouter
     ) -> AnyView {
         makeBrowserWorkspaceView(initialURL: nil, coordinator: coordinator, router: router)
+    }
+
+    func makeBillingCenterView(
+        initialSection: String?,
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView {
+        DefaultPlatformModulesProvider().makeBillingCenterView(
+            initialSection: initialSection,
+            coordinator: coordinator,
+            router: router
+        )
+    }
+
+    func makeBillingCenterView(
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView {
+        makeBillingCenterView(
+            initialSection: nil,
+            coordinator: coordinator,
+            router: router
+        )
+    }
+
+    func makeConnectProviderSheet(
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView {
+        DefaultPlatformModulesProvider().makeConnectProviderSheet(
+            coordinator: coordinator,
+            router: router
+        )
+    }
+
+    func makeUsageRingsWidget(
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView {
+        DefaultPlatformModulesProvider().makeUsageRingsWidget(
+            coordinator: coordinator,
+            router: router
+        )
+    }
+
+    func makeOfflineFappStoreView(
+        appId: String?,
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView {
+        DefaultPlatformModulesProvider().makeOfflineFappStoreView(
+            appId: appId,
+            coordinator: coordinator,
+            router: router
+        )
+    }
+
+    func makeOfflineFappStoreView(
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView {
+        makeOfflineFappStoreView(
+            appId: nil,
+            coordinator: coordinator,
+            router: router
+        )
+    }
+
+    func makeOfflineFappHostView(
+        appId: String?,
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView {
+        makeOfflineFappStoreView(
+            appId: appId,
+            coordinator: coordinator,
+            router: router
+        )
+    }
+}
+
+/// Implemented by Milestone B Pillar 4 (`Presentation/Community`, `Presentation/ContentHub`).
+@MainActor
+public protocol CommunityHubModuleProviding: AnyObject {
+    func makeCommunityFeedView(
+        initialTab: String?,
+        postId: String?,
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView
+
+    func makeContentHubView(
+        initialCategory: String?,
+        itemId: String?,
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView
+
+    func makeMyCreationsView(
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView
+}
+
+@MainActor
+public extension CommunityHubModuleProviding {
+    func makeCommunityFeedView(
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView {
+        makeCommunityFeedView(
+            initialTab: nil,
+            postId: nil,
+            coordinator: coordinator,
+            router: router
+        )
+    }
+
+    func makeContentHubView(
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView {
+        makeContentHubView(
+            initialCategory: nil,
+            itemId: nil,
+            coordinator: coordinator,
+            router: router
+        )
+    }
+
+    func makeMyCreationsView(
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView {
+        makeContentHubView(
+            initialCategory: "creations",
+            itemId: nil,
+            coordinator: coordinator,
+            router: router
+        )
     }
 }
 

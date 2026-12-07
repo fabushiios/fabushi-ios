@@ -398,6 +398,106 @@ fn to_val<T: serde::Serialize>(v: T) -> HostResult<Value> {
     serde_json::to_value(v).map_err(|e| HostError::internal(format!("Serialization error: {e}")))
 }
 
+/// Executes an unauthenticated `/api/v1/auth/*` step that may return EITHER:
+/// - HTTP 200/201 `{ "requires_2fa": true, "challenge_token": "...", "hint"?: "...", "user_id"?: u64 }`
+///   (v2.6.0+ 2FA challenge envelope; returns structured challenge JSON without establishing a session
+///   or advancing host generation), OR
+/// - HTTP 200/201 `AuthResponse` (atomically commits the session via `finalize_authenticated_session`).
+/// Non-2xx responses (including legacy HTTP 401 `two_factor_required` JSON) preserve exact status & body.
+fn post_auth_step_or_2fa<T: Serialize>(
+    host: &FabushiAppHost,
+    client: &std::sync::Arc<TelegramClient>,
+    req_id: &str,
+    start_gen: u64,
+    path: &str,
+    payload: &T,
+    generation_advanced: &mut bool,
+) -> HostResult<Value> {
+    let body_val = serde_json::to_value(payload)
+        .map_err(|e| HostError::internal(format!("Failed to serialize auth request: {e}")))?;
+    let (base_url, device_id) = host.with_fenced_session_read(client, || {
+        Ok((host.current_server_url(), client.http_client.device_id()))
+    })?;
+    let url = crate::v271_http::build_endpoint_url(&base_url, path, &[])?;
+    let http = crate::v271_http::build_http_client(host, client)?;
+
+    let raw_json: Value = host.run_cancellable(req_id, async move {
+        let resp = http
+            .post(url)
+            .header("X-Device-Id", device_id)
+            .json(&body_val)
+            .send()
+            .await
+            .map_err(|e| {
+                if e.is_timeout() {
+                    HostError::new("timeout", e.to_string(), true)
+                } else {
+                    HostError::network(e.to_string())
+                }
+            })?;
+        let status = resp.status();
+        let retry_after = resp
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|v| v.to_str().ok())
+            .map(str::to_string);
+        let text = resp
+            .text()
+            .await
+            .map_err(|e| HostError::network(e.to_string()))?;
+        if !status.is_success() {
+            return Err(crate::v271_http::parse_server_error(
+                status.as_u16(),
+                &text,
+                retry_after.as_deref(),
+            ));
+        }
+        serde_json::from_str::<Value>(text.trim()).map_err(|e| {
+            HostError::invalid_json(format!("Failed to decode auth JSON response: {e}"))
+        })
+    })?;
+
+    if raw_json
+        .get("requires_2fa")
+        .and_then(|v| v.as_bool())
+        .unwrap_or(false)
+    {
+        let challenge_token = raw_json
+            .get("challenge_token")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| {
+                HostError::new(
+                    "api_error",
+                    "Server requested 2FA without a challenge_token",
+                    false,
+                )
+            })?;
+        let mut challenge = serde_json::Map::new();
+        challenge.insert("requires_2fa".to_string(), json!(true));
+        challenge.insert("challenge_token".to_string(), json!(challenge_token));
+        if let Some(hint) = raw_json
+            .get("hint")
+            .and_then(|v| v.as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            challenge.insert("hint".to_string(), json!(hint));
+        }
+        if let Some(uid) = raw_json.get("user_id").and_then(|v| v.as_u64()) {
+            challenge.insert("user_id".to_string(), json!(uid));
+        }
+        return Ok(Value::Object(challenge));
+    }
+
+    let proto: gpui_telegram_proto::contracts::AuthResponse = serde_json::from_value(raw_json)
+        .map_err(|e| HostError::invalid_json(format!("Invalid auth session payload: {e}")))?;
+    let auth = AuthResponse::from(proto.clone());
+    finalize_authenticated_session(host, client, start_gen, &auth, generation_advanced)?;
+    to_val(proto)
+}
+
 pub fn handle_auth(
     host: &FabushiAppHost,
     req_id: &str,
@@ -434,12 +534,15 @@ pub fn handle_auth(
                         .to_string(),
                 }
             };
-            let c = std::sync::Arc::clone(&client);
-            let auth = host.run_cancellable(req_id, async move {
-                c.http_client.login(&req).await.map_err(HostError::from)
-            })?;
-            finalize_authenticated_session(host, &client, start_gen, &auth, generation_advanced)?;
-            to_val(auth)
+            post_auth_step_or_2fa(
+                host,
+                &client,
+                req_id,
+                start_gen,
+                "/api/v1/auth/login",
+                &req,
+                generation_advanced,
+            )
         }
         "register" => {
             let req: RegisterRequest = parse_req(params)?;
@@ -541,29 +644,27 @@ pub fn handle_auth(
         }
         "emailRegisterSplitKey" => {
             let req: SplitKeyEmailRegisterRequest = parse_req(params)?;
-            let c = std::sync::Arc::clone(&client);
-            let res = host.run_cancellable(req_id, async move {
-                c.http_client
-                    .email_register_split_key(&req)
-                    .await
-                    .map_err(HostError::from)
-            })?;
-            let auth = AuthResponse::from(res.clone());
-            finalize_authenticated_session(host, &client, start_gen, &auth, generation_advanced)?;
-            to_val(res)
+            post_auth_step_or_2fa(
+                host,
+                &client,
+                req_id,
+                start_gen,
+                "/api/v1/auth/email/register",
+                &req,
+                generation_advanced,
+            )
         }
         "loginSplitKey" => {
             let req: SplitKeyLoginRequest = parse_req(params)?;
-            let c = std::sync::Arc::clone(&client);
-            let res = host.run_cancellable(req_id, async move {
-                c.http_client
-                    .login_split_key(&req)
-                    .await
-                    .map_err(HostError::from)
-            })?;
-            let auth = AuthResponse::from(res.clone());
-            finalize_authenticated_session(host, &client, start_gen, &auth, generation_advanced)?;
-            to_val(res)
+            post_auth_step_or_2fa(
+                host,
+                &client,
+                req_id,
+                start_gen,
+                "/api/v1/auth/login",
+                &req,
+                generation_advanced,
+            )
         }
         "upgradeSplitKey" => {
             let req: UpgradeSplitKeyRequest = parse_req(params)?;
@@ -591,16 +692,15 @@ pub fn handle_auth(
         }
         "phoneVerify" => {
             let req: PhoneVerifyRequest = parse_req(params)?;
-            let c = std::sync::Arc::clone(&client);
-            let proto_auth = host.run_cancellable(req_id, async move {
-                c.http_client
-                    .phone_verify(&req)
-                    .await
-                    .map_err(HostError::from)
-            })?;
-            let auth = AuthResponse::from(proto_auth);
-            finalize_authenticated_session(host, &client, start_gen, &auth, generation_advanced)?;
-            to_val(auth)
+            post_auth_step_or_2fa(
+                host,
+                &client,
+                req_id,
+                start_gen,
+                "/api/v1/auth/phone/verify",
+                &req,
+                generation_advanced,
+            )
         }
         "emailSendCode" => {
             let email = req_str(params, "email")?.to_string();
@@ -611,29 +711,29 @@ pub fn handle_auth(
         }
         "emailRegister" => {
             let req: EmailRegisterRequest = parse_req(params)?;
-            let c = std::sync::Arc::clone(&client);
-            let auth = host.run_cancellable(req_id, async move {
-                c.http_client
-                    .email_register(&req)
-                    .await
-                    .map_err(HostError::from)
-            })?;
-            finalize_authenticated_session(host, &client, start_gen, &auth, generation_advanced)?;
-            to_val(auth)
+            post_auth_step_or_2fa(
+                host,
+                &client,
+                req_id,
+                start_gen,
+                "/api/v1/auth/email/register",
+                &req,
+                generation_advanced,
+            )
         }
         "emailVerify" => {
             let email = req_str(params, "email")?.to_string();
             let code = req_str(params, "code")?.to_string();
-            let c = std::sync::Arc::clone(&client);
-            let proto_auth = host.run_cancellable(req_id, async move {
-                c.http_client
-                    .email_verify(&email, &code)
-                    .await
-                    .map_err(HostError::from)
-            })?;
-            let auth = AuthResponse::from(proto_auth);
-            finalize_authenticated_session(host, &client, start_gen, &auth, generation_advanced)?;
-            to_val(auth)
+            let body = json!({ "email": email, "code": code });
+            post_auth_step_or_2fa(
+                host,
+                &client,
+                req_id,
+                start_gen,
+                "/api/v1/auth/email/verify",
+                &body,
+                generation_advanced,
+            )
         }
         "alipayStart" => {
             let res = host.run_cancellable(req_id, async move {
@@ -755,17 +855,15 @@ pub fn handle_auth(
             })
         }
         "passkeyVerify" => {
-            let body = params.clone();
-            let c = std::sync::Arc::clone(&client);
-            let proto_auth = host.run_cancellable(req_id, async move {
-                c.http_client
-                    .passkey_verify(&body)
-                    .await
-                    .map_err(HostError::from)
-            })?;
-            let auth = AuthResponse::from(proto_auth);
-            finalize_authenticated_session(host, &client, start_gen, &auth, generation_advanced)?;
-            to_val(auth)
+            post_auth_step_or_2fa(
+                host,
+                &client,
+                req_id,
+                start_gen,
+                "/api/v1/auth/passkey/verify",
+                params,
+                generation_advanced,
+            )
         }
         "passkeyList" => {
             let list = host.run_cancellable(req_id, async move {
@@ -818,8 +916,19 @@ pub fn handle_auth(
             })?;
             Ok(json!({ "disabled": true }))
         }
-        "twoFactorVerify" => {
-            let req: TwoFactorVerifyRequest = parse_req(params)?;
+        "twoFactorVerify" | "verifyTwoFactor" => {
+            let req = if params.get("cloud_password").is_some() {
+                parse_req::<TwoFactorVerifyRequest>(params)?
+            } else {
+                TwoFactorVerifyRequest {
+                    challenge_token: req_str(params, "challenge_token")?.to_string(),
+                    cloud_password: req_raw_str(params, "password")?.to_string(),
+                    device_name: params
+                        .get("device_name")
+                        .and_then(|v| v.as_str())
+                        .map(ToOwned::to_owned),
+                }
+            };
             let c = std::sync::Arc::clone(&client);
             let proto_auth = host.run_cancellable(req_id, async move {
                 c.http_client

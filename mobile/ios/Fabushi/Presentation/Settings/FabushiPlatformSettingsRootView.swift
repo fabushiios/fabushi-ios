@@ -303,9 +303,18 @@ public struct FabushiPlatformSettingsRootView: View {
     @Environment(FabushiFeatureModuleRegistry.self) private var injectedRegistry: FabushiFeatureModuleRegistry?
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
 
+    private enum ActiveSettingsSheet: String, Identifiable {
+        case accountSwitcher
+        case connectProvider
+        case offlineFappStore
+        case myCreations
+
+        var id: String { rawValue }
+    }
+
     @State private var searchQuery: String = ""
     @State private var selectedSection: FabushiSettingsSectionType? = nil
-    @State private var isAccountSwitcherPresented: Bool = false
+    @State private var activeSettingsSheet: ActiveSettingsSheet? = nil
 
     private var theme: FabushiTheme { injectedTheme ?? .default }
     private var registry: FabushiFeatureModuleRegistry { injectedRegistry ?? .shared }
@@ -362,12 +371,48 @@ public struct FabushiPlatformSettingsRootView: View {
         .onChange(of: initialSection) { _, newValue in
             selectedSection = FabushiSettingsSectionType.parse(newValue)
         }
-        .sheet(isPresented: $isAccountSwitcherPresented) {
-            registry.security.makeAccountSwitcherSheet(
-                coordinator: coordinator,
-                router: router,
-                onDismiss: { isAccountSwitcherPresented = false }
-            )
+        .sheet(item: $activeSettingsSheet) { sheet in
+            switch sheet {
+            case .accountSwitcher:
+                registry.security.makeAccountSwitcherSheet(
+                    coordinator: coordinator,
+                    router: router,
+                    onDismiss: { activeSettingsSheet = nil }
+                )
+            case .connectProvider:
+                registry.platform.makeConnectProviderSheet(
+                    coordinator: coordinator,
+                    router: router
+                )
+                .environment(theme)
+            case .offlineFappStore:
+                registry.platform.makeOfflineFappStoreView(
+                    appId: nil,
+                    coordinator: coordinator,
+                    router: router
+                )
+                .environment(theme)
+            case .myCreations:
+                NavigationStack {
+                    registry.communityHub.makeMyCreationsView(
+                        coordinator: coordinator,
+                        router: router
+                    )
+                    .toolbar {
+                        ToolbarItem(placement: .topBarTrailing) {
+                            Button {
+                                activeSettingsSheet = nil
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .fabushiMinimumTouchTarget()
+                            }
+                            .accessibilityLabel(theme.localized("hig.common.close"))
+                            .accessibilityIdentifier("fabushi.v271.settings.sheet.closeButton")
+                        }
+                    }
+                }
+                .environment(theme)
+            }
         }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier(FabushiAccessibilityIDs.Settings.root)
@@ -411,8 +456,13 @@ public struct FabushiPlatformSettingsRootView: View {
             .padding(.vertical, 8)
 
             let filtered = FabushiSettingsSectionType.matching(query: searchQuery)
+            let showV271Section = searchQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 
             List {
+                if showV271Section {
+                    v271EcosystemSection
+                }
+
                 if filtered.isEmpty {
                     Text(FabushiPlatformStrings.text(.settingsNoMatchingSections, locale: locale))
                         .fabushiFont(.footnote)
@@ -434,6 +484,100 @@ public struct FabushiPlatformSettingsRootView: View {
             .scrollContentBackground(.hidden)
             .accessibilityIdentifier(FabushiAccessibilityIDs.Settings.sectionList)
         }
+    }
+
+    private var v271EcosystemSection: some View {
+        Section(theme.localized("hig.v271.workspaceSection")) {
+            HStack(spacing: 12) {
+                Button {
+                    router.navigate(to: .billing(), coordinator: coordinator)
+                } label: {
+                    Label(theme.localized("hig.v271.billingCenter"), systemImage: "creditcard.fill")
+                        .fabushiFont(.body)
+                        .foregroundStyle(theme.textPrimary)
+                        .frame(maxWidth: .infinity, minHeight: FabushiLayoutMetrics.minTouchTarget, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(theme.localized("hig.v271.billingCenter"))
+                .accessibilityIdentifier("fabushi.v271.settings.billingCenter")
+
+                registry.platform.makeUsageRingsWidget(coordinator: coordinator, router: router)
+            }
+
+            v271SettingsActionRow(
+                title: theme.localized("hig.v271.connectProviders"),
+                systemImage: "link.badge.plus",
+                accessibilityID: "fabushi.v271.settings.connectProviders"
+            ) {
+                activeSettingsSheet = .connectProvider
+            }
+
+            v271SettingsActionRow(
+                title: theme.localized("hig.v271.offlineFappStore"),
+                systemImage: "shippingbox.fill",
+                accessibilityID: "fabushi.v271.settings.offlineFappStore"
+            ) {
+                activeSettingsSheet = .offlineFappStore
+            }
+
+            v271SettingsActionRow(
+                title: theme.localized("hig.v271.workflows"),
+                systemImage: "arrow.triangle.branch",
+                accessibilityID: "fabushi.v271.settings.workflows"
+            ) {
+                router.navigate(to: .workflows(), coordinator: coordinator)
+            }
+
+            v271SettingsActionRow(
+                title: theme.localized("hig.v271.community"),
+                systemImage: "person.3.fill",
+                accessibilityID: "fabushi.v271.settings.community"
+            ) {
+                router.navigate(to: .community(), coordinator: coordinator)
+            }
+
+            v271SettingsActionRow(
+                title: theme.localized("hig.v271.contentHub"),
+                systemImage: "square.grid.2x2.fill",
+                accessibilityID: "fabushi.v271.settings.contentHub"
+            ) {
+                router.navigate(to: .contentHub(), coordinator: coordinator)
+            }
+
+            v271SettingsActionRow(
+                title: theme.localized("hig.v271.myCreations"),
+                systemImage: "wand.and.stars",
+                accessibilityID: "fabushi.v271.settings.myCreations"
+            ) {
+                activeSettingsSheet = .myCreations
+            }
+        }
+    }
+
+    private func v271SettingsActionRow(
+        title: String,
+        systemImage: String,
+        accessibilityID: String,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Label(title, systemImage: systemImage)
+                    .fabushiFont(.body)
+                    .foregroundStyle(theme.textPrimary)
+                Spacer(minLength: 8)
+                Image(systemName: "chevron.forward")
+                    .fabushiFont(.footnote)
+                    .foregroundStyle(theme.textMuted)
+                    .accessibilityHidden(true)
+            }
+            .frame(maxWidth: .infinity, minHeight: FabushiLayoutMetrics.minTouchTarget, alignment: .leading)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier(accessibilityID)
     }
 
     private func settingsRow(for section: FabushiSettingsSectionType) -> some View {
@@ -462,7 +606,7 @@ public struct FabushiPlatformSettingsRootView: View {
     private func handleSelection(_ section: FabushiSettingsSectionType) {
         switch section {
         case .accounts:
-            isAccountSwitcherPresented = true
+            activeSettingsSheet = .accountSwitcher
         case .miniApps:
             router.navigate(to: .miniApp(id: "catalog"), coordinator: coordinator)
         case .callsAndTalk:

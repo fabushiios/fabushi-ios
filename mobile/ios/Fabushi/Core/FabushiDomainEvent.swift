@@ -82,6 +82,27 @@ public struct FabushiDomainEvent: Sendable, Equatable {
         case remoteEmergencyTakeover(disconnectedSessions: Int, overrideEpoch: UInt64, elapsedUs: UInt64)
         case toolApprovalRequested(approvalId: String, toolName: String, summary: String)
         case ptsUpdate(pts: UInt64, ptsCount: UInt32)
+        case callbackQueryAnswered(
+            queryId: String,
+            chatId: Int64,
+            messageId: Int64,
+            text: String?,
+            showAlert: Bool,
+            url: String?
+        )
+        case groupCallUpdated(chatId: Int64, roomId: String, payload: FabushiJSONValue)
+        case secretChatUpdated(chatId: Int64, state: String, payload: FabushiJSONValue)
+        case userCreationChanged(payload: FabushiJSONValue)
+        case publicCatalogChanged(payload: FabushiJSONValue)
+        case workflowRunUpdated(
+            runId: String,
+            workflowId: String,
+            status: String,
+            payload: FabushiJSONValue
+        )
+        case mcpToolsListChanged(payload: FabushiJSONValue)
+        case adminLogEntryAdded(chatId: Int64, entryId: String, payload: FabushiJSONValue)
+        case joinRequestUpdated(chatId: Int64, userId: Int64, status: String)
         case raw(type: String, json: String)
     }
 
@@ -419,6 +440,61 @@ public struct FabushiDomainEvent: Sendable, Equatable {
             return .ptsUpdate(
                 pts: dict["pts"]?.uint64Value ?? 0,
                 ptsCount: UInt32(dict["pts_count"]?.uint64Value ?? 0)
+            )
+
+        case "callbackQueryAnswered":
+            return .callbackQueryAnswered(
+                queryId: dict["query_id"]?.stringValue ?? "",
+                chatId: dict["chat_id"]?.int64Value ?? 0,
+                messageId: dict["message_id"]?.int64Value ?? 0,
+                text: dict["text"]?.stringValue,
+                showAlert: dict["show_alert"]?.boolValue ?? false,
+                url: dict["url"]?.stringValue
+            )
+
+        case "groupCallUpdated":
+            return .groupCallUpdated(
+                chatId: dict["chat_id"]?.int64Value ?? 0,
+                roomId: dict["room_id"]?.stringValue ?? "",
+                payload: payload
+            )
+
+        case "secretChatUpdated":
+            return .secretChatUpdated(
+                chatId: dict["chat_id"]?.int64Value ?? 0,
+                state: dict["state"]?.stringValue ?? "unknown",
+                payload: payload
+            )
+
+        case "userCreationChanged":
+            return .userCreationChanged(payload: payload)
+
+        case "publicCatalogChanged":
+            return .publicCatalogChanged(payload: payload)
+
+        case "workflowRunUpdated":
+            return .workflowRunUpdated(
+                runId: dict["run_id"]?.stringValue ?? "",
+                workflowId: dict["workflow_id"]?.stringValue ?? "",
+                status: dict["status"]?.stringValue ?? "running",
+                payload: payload
+            )
+
+        case "mcpToolsListChanged":
+            return .mcpToolsListChanged(payload: payload)
+
+        case "adminLogEntryAdded":
+            return .adminLogEntryAdded(
+                chatId: dict["chat_id"]?.int64Value ?? 0,
+                entryId: dict["entry_id"]?.stringValue ?? "",
+                payload: payload
+            )
+
+        case "joinRequestUpdated":
+            return .joinRequestUpdated(
+                chatId: dict["chat_id"]?.int64Value ?? 0,
+                userId: dict["user_id"]?.int64Value ?? 0,
+                status: dict["status"]?.stringValue ?? "pending"
             )
 
         default:

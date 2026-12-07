@@ -1031,6 +1031,7 @@ private final class SpyAgentStudioProvider: AgentStudioModuleProviding {
     func makeOfficialMcpConsoleView(coordinator: FabushiCoordinator, router: ShellNavigationRouter) -> AnyView { callCount += 1; return AnyView(EmptyView()) }
     func makeCodingAgentThreadAccessories(chatId: Int64, coordinator: FabushiCoordinator, router: ShellNavigationRouter) -> AnyView { callCount += 1; return AnyView(EmptyView()) }
     func makeMultiAgentRoomAccessories(chatId: Int64, coordinator: FabushiCoordinator, router: ShellNavigationRouter) -> AnyView { callCount += 1; return AnyView(EmptyView()) }
+    func makeWorkflowsStudioView(workflowId: String?, coordinator: FabushiCoordinator, router: ShellNavigationRouter) -> AnyView { callCount += 1; return AnyView(EmptyView()) }
 }
 
 @MainActor
@@ -1045,6 +1046,10 @@ private final class SpyPlatformProvider: PlatformModulesProviding {
     func makeSettingsRootView(initialSection: String?, coordinator: FabushiCoordinator, router: ShellNavigationRouter) -> AnyView { callCount += 1; return AnyView(EmptyView()) }
     func makeWalletAndPremiumViews(coordinator: FabushiCoordinator, router: ShellNavigationRouter) -> AnyView { callCount += 1; return AnyView(EmptyView()) }
     func makeBrowserWorkspaceView(initialURL: URL?, coordinator: FabushiCoordinator, router: ShellNavigationRouter) -> AnyView { callCount += 1; return AnyView(EmptyView()) }
+    func makeBillingCenterView(initialSection: String?, coordinator: FabushiCoordinator, router: ShellNavigationRouter) -> AnyView { callCount += 1; return AnyView(EmptyView()) }
+    func makeConnectProviderSheet(coordinator: FabushiCoordinator, router: ShellNavigationRouter) -> AnyView { callCount += 1; return AnyView(EmptyView()) }
+    func makeUsageRingsWidget(coordinator: FabushiCoordinator, router: ShellNavigationRouter) -> AnyView { callCount += 1; return AnyView(EmptyView()) }
+    func makeOfflineFappStoreView(appId: String?, coordinator: FabushiCoordinator, router: ShellNavigationRouter) -> AnyView { callCount += 1; return AnyView(EmptyView()) }
 }
 
 @MainActor

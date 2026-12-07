@@ -253,6 +253,24 @@ public struct FabushiMiniAppInitData: Codable, Sendable, Equatable {
         case hmacVerified = "hmac_verified"
     }
 
+    public init(
+        queryId: String = "",
+        userJson: String = "",
+        authDate: Int64 = 0,
+        hash: String = "",
+        startParam: String? = nil,
+        rawQueryString: String = "",
+        hmacVerified: Bool = false
+    ) {
+        self.queryId = queryId
+        self.userJson = userJson
+        self.authDate = authDate
+        self.hash = hash
+        self.startParam = startParam
+        self.rawQueryString = rawQueryString
+        self.hmacVerified = hmacVerified
+    }
+
     public init(from decoder: any Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         queryId = try c.decodeIfPresent(String.self, forKey: .queryId) ?? ""
@@ -272,6 +290,9 @@ public struct FabushiMiniAppLaunchContext: Codable, Sendable, Equatable {
     public let launchMode: FabushiMiniAppLaunchMode
     public let startParam: String?
     public let initData: FabushiMiniAppInitData?
+    public let launchUrl: String?
+    public let webUrl: String?
+    public let initDataRaw: String?
 
     enum CodingKeys: String, CodingKey {
         case app
@@ -280,6 +301,31 @@ public struct FabushiMiniAppLaunchContext: Codable, Sendable, Equatable {
         case launchMode = "launch_mode"
         case startParam = "start_param"
         case initData = "init_data"
+        case launchUrl = "launch_url"
+        case webUrl = "web_url"
+        case initDataRaw = "init_data_raw"
+    }
+
+    public init(
+        app: FabushiMiniAppEntry,
+        companionChatId: Int64? = nil,
+        sourceChatId: Int64? = nil,
+        launchMode: FabushiMiniAppLaunchMode = .fullSize,
+        startParam: String? = nil,
+        initData: FabushiMiniAppInitData? = nil,
+        launchUrl: String? = nil,
+        webUrl: String? = nil,
+        initDataRaw: String? = nil
+    ) {
+        self.app = app
+        self.companionChatId = companionChatId
+        self.sourceChatId = sourceChatId
+        self.launchMode = launchMode
+        self.startParam = startParam
+        self.initData = initData
+        self.launchUrl = launchUrl
+        self.webUrl = webUrl
+        self.initDataRaw = initDataRaw
     }
 
     public init(from decoder: any Decoder) throws {
@@ -290,6 +336,82 @@ public struct FabushiMiniAppLaunchContext: Codable, Sendable, Equatable {
         launchMode = try c.decodeIfPresent(FabushiMiniAppLaunchMode.self, forKey: .launchMode) ?? .fullSize
         startParam = try c.decodeIfPresent(String.self, forKey: .startParam)
         initData = try c.decodeIfPresent(FabushiMiniAppInitData.self, forKey: .initData)
+        launchUrl = try c.decodeIfPresent(String.self, forKey: .launchUrl)
+        webUrl = try c.decodeIfPresent(String.self, forKey: .webUrl)
+        initDataRaw = try c.decodeIfPresent(String.self, forKey: .initDataRaw)
+    }
+}
+
+/// Deterministic URL resolver implementing upstream v2.6.1 deferred `#tgWebAppData=...` fragment
+/// assembly after `/launch` completes (while passing verified offline `fabushi-app://` URIs untouched).
+public enum FabushiMiniAppURLResolver: Sendable {
+    public static func resolveSignedLaunchURL(
+        sanitizedCandidateURL: URL?,
+        launchContext: FabushiMiniAppLaunchContext?,
+        fallbackAppWebURL: String
+    ) -> URL? {
+        if let candidate = sanitizedCandidateURL,
+           candidate.scheme?.lowercased() == FabushiAppSchemeHandler.scheme
+        {
+            return candidate
+        }
+
+        let baseURL: URL? = {
+            if let rawLaunch = launchContext?.launchUrl?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !rawLaunch.isEmpty,
+               let parsed = URL(string: rawLaunch),
+               let scheme = parsed.scheme?.lowercased(),
+               scheme == "https" || scheme == "http"
+            {
+                return parsed
+            }
+            if let candidate = sanitizedCandidateURL {
+                return candidate
+            }
+            let fallbackStr = launchContext?.webUrl?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+                ? launchContext!.webUrl!
+                : fallbackAppWebURL
+            let trimmed = fallbackStr.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !trimmed.isEmpty,
+                  let parsed = URL(string: trimmed),
+                  let scheme = parsed.scheme?.lowercased(),
+                  scheme == "https" || scheme == "http"
+            else {
+                return nil
+            }
+            return parsed
+        }()
+
+        guard let baseURL else { return nil }
+
+        let rawInitData = (launchContext?.initDataRaw?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+            ? launchContext?.initDataRaw
+            : launchContext?.initData?.rawQueryString)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+
+        guard let rawInitData, !rawInitData.isEmpty else {
+            return baseURL
+        }
+
+        let currentAbs = baseURL.absoluteString
+        if currentAbs.contains("tgWebAppData=") {
+            return baseURL
+        }
+
+        var allowed = CharacterSet.urlQueryAllowed
+        allowed.remove(charactersIn: "&=#+")
+        let encodedInitData = rawInitData.addingPercentEncoding(withAllowedCharacters: allowed) ?? rawInitData
+        let fragmentSuffix = "tgWebAppData=\(encodedInitData)&tgWebAppVersion=7.10&tgWebAppPlatform=ios"
+
+        if let hashIndex = currentAbs.firstIndex(of: "#") {
+            let existingFragment = String(currentAbs[currentAbs.index(after: hashIndex)...])
+            let combined = existingFragment.isEmpty
+                ? "\(currentAbs)\(fragmentSuffix)"
+                : "\(currentAbs)&\(fragmentSuffix)"
+            return URL(string: combined) ?? baseURL
+        } else {
+            return URL(string: "\(currentAbs)#\(fragmentSuffix)") ?? baseURL
+        }
     }
 }
 

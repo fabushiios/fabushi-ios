@@ -209,9 +209,10 @@ private struct FabushiProductionSceneRoot: View {
     }
 }
 
-/// Canonical Milestone A bootstrap registering all 5 production feature modules
-/// (M2b Auth + Security, M3 Messaging, M4 Agent Studio, M5 Platform) and binding
-/// logout/server-switch secret purgers onto the target coordinator.
+/// Canonical Milestone B bootstrap registering all 6 production feature modules
+/// (M2b Auth + Security, M3 Messaging, M4 Agent Studio + Workflows, M5 Platform + Billing + Offline .fapp,
+/// and Milestone B Community + Content Hub) and binding logout/server-switch secret purgers onto
+/// the target coordinator.
 @MainActor
 internal enum FabushiCanonicalModuleBootstrap {
     static func registerAll(
@@ -229,6 +230,7 @@ internal enum FabushiCanonicalModuleBootstrap {
         registry.register(messaging: FabushiMessagingModule())
         registry.register(agentStudio: agentStudioModule)
         registry.register(platform: FabushiPlatformModule())
+        registry.register(communityHub: FabushiCommunityHubModule())
     }
 }
 

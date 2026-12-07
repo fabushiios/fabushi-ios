@@ -87,7 +87,16 @@ impl HostSqliteStore {
                  body TEXT NOT NULL
              );
              CREATE INDEX IF NOT EXISTS idx_host_messages_chat
-                 ON host_messages_index(chat_id, timestamp_ms);",
+                 ON host_messages_index(chat_id, timestamp_ms);
+             CREATE TABLE IF NOT EXISTS v271_kv_cache (
+                 scope TEXT NOT NULL,
+                 cache_key TEXT NOT NULL,
+                 payload_json TEXT NOT NULL,
+                 updated_at_ms INTEGER NOT NULL,
+                 PRIMARY KEY (scope, cache_key)
+             );
+             CREATE INDEX IF NOT EXISTS idx_v271_kv_cache_updated
+                 ON v271_kv_cache(updated_at_ms);",
         )
         .map_err(|e| HostError::storage(format!("Failed to initialize host_state.db schema: {e}")))?;
 
@@ -161,21 +170,86 @@ impl HostSqliteStore {
     }
 
     /// Wipes account-scoped host tables (`host_messages_index`, `host_messages_fts`, `nonce_dedup`,
-    /// `chat_pts`, and `host_kv` namespace `multi_agent_workspace`) while strictly preserving
-    /// device/app-scoped namespaces (`accounts`, `settings`, `proxies`, `push`, `magpie_groups`)
-    /// and metadata (`server_url`, `passcode_*`, `account_generation`, `active_proxy_id`).
+    /// `chat_pts`, `v271_kv_cache`, and `host_kv` namespace `multi_agent_workspace`) while strictly
+    /// preserving device/app-scoped namespaces (`accounts`, `settings`, `proxies`, `push`,
+    /// `magpie_groups`) and metadata (`server_url`, `passcode_*`, `account_generation`,
+    /// `active_proxy_id`).
     pub fn clear_account_scoped_data(&self) -> HostResult<()> {
         let conn = self.conn.lock();
         conn.execute_batch(
             "DELETE FROM host_messages_index;
              DELETE FROM nonce_dedup;
              DELETE FROM chat_pts;
+             DELETE FROM v271_kv_cache;
              DELETE FROM host_kv WHERE namespace = 'multi_agent_workspace';",
         )
         .map_err(|e| HostError::storage(format!("clear_account_scoped_data failed: {e}")))?;
         if self.fts5_enabled {
             let _ = conn.execute("DELETE FROM host_messages_fts", []);
         }
+        Ok(())
+    }
+
+    pub fn v271_cache_get(
+        &self,
+        scope: &str,
+        cache_key: &str,
+    ) -> HostResult<Option<(String, i64)>> {
+        let conn = self.conn.lock();
+        conn.query_row(
+            "SELECT payload_json, updated_at_ms FROM v271_kv_cache WHERE scope = ?1 AND cache_key = ?2",
+            params![scope, cache_key],
+            |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)),
+        )
+        .optional()
+        .map_err(|e| HostError::storage(format!("v271_cache_get({scope}/{cache_key}) failed: {e}")))
+    }
+
+    pub fn v271_cache_set(
+        &self,
+        scope: &str,
+        cache_key: &str,
+        payload_json: &str,
+    ) -> HostResult<i64> {
+        let now = Utc::now().timestamp_millis();
+        let conn = self.conn.lock();
+        conn.execute(
+            "INSERT INTO v271_kv_cache (scope, cache_key, payload_json, updated_at_ms)
+             VALUES (?1, ?2, ?3, ?4)
+             ON CONFLICT(scope, cache_key) DO UPDATE SET
+                payload_json = excluded.payload_json,
+                updated_at_ms = excluded.updated_at_ms",
+            params![scope, cache_key, payload_json, now],
+        )
+        .map_err(|e| HostError::storage(format!("v271_cache_set({scope}/{cache_key}) failed: {e}")))?;
+        Ok(now)
+    }
+
+    pub fn v271_cache_delete(&self, scope: &str, cache_key: &str) -> HostResult<bool> {
+        let conn = self.conn.lock();
+        let changed = conn
+            .execute(
+                "DELETE FROM v271_kv_cache WHERE scope = ?1 AND cache_key = ?2",
+                params![scope, cache_key],
+            )
+            .map_err(|e| {
+                HostError::storage(format!("v271_cache_delete({scope}/{cache_key}) failed: {e}"))
+            })?;
+        Ok(changed > 0)
+    }
+
+    pub fn v271_cache_delete_scope(&self, scope: &str) -> HostResult<usize> {
+        let conn = self.conn.lock();
+        let changed = conn
+            .execute("DELETE FROM v271_kv_cache WHERE scope = ?1", params![scope])
+            .map_err(|e| HostError::storage(format!("v271_cache_delete_scope({scope}) failed: {e}")))?;
+        Ok(changed)
+    }
+
+    pub fn v271_cache_clear_all(&self) -> HostResult<()> {
+        let conn = self.conn.lock();
+        conn.execute("DELETE FROM v271_kv_cache", [])
+            .map_err(|e| HostError::storage(format!("v271_cache_clear_all failed: {e}")))?;
         Ok(())
     }
 
@@ -611,6 +685,9 @@ pub fn compute_storage_metrics(storage_dir: &Path) -> StorageMetrics {
         "host_state.db-shm",
         "coding_store.db",
         "fabushi_miniapp.db",
+        "app_storage.db",
+        "app_storage.db-wal",
+        "app_storage.db-shm",
     ]
     .iter()
     .map(|f| dir_size_and_count(&storage_dir.join(f)).0)

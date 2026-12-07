@@ -2,11 +2,11 @@
 
 Status: active
 Spec ID: IOS-GPUI-FABUSHI-MAIN-001
-Revision: 1
+Revision: 2
 Updated: 2026-12-07
 Target Repository: fabushiios/fabushi-ios (historical redirects: fabushi-ios/fabushi-ios, bhrumom/fabushi-ios)
-Milestone A Target Release: Fabushi iOS v2.0.0 (`MARKETING_VERSION: 2.0.0`, `CURRENT_PROJECT_VERSION: 35`)
-Milestone B/C Target Release: Fabushi iOS v2.7.1 (`MARKETING_VERSION: 2.7.1`, `CURRENT_PROJECT_VERSION: 36`)
+Milestone A Delivered Release: Fabushi iOS v2.0.0 (`MARKETING_VERSION: 2.0.0`, `CURRENT_PROJECT_VERSION: 35`)
+Milestone B Active Release Target: Fabushi iOS v2.7.1 (`MARKETING_VERSION: 2.7.1`, `CURRENT_PROJECT_VERSION: 36`)
 Canonical Policy: this file, `AGENTS.md`, `manifests/desktop-main-authority.json`
 Superseded Specs: `docs/specs/gpui-telegram-main-ios-parity.md`, `docs/specs/fabushi-desktop-main-ios-parity.md`, `docs/specs/fabushi-desktop-pr20-ios-architecture-parity.md`
 Historical Lineage: `bhrumom/gpui-telegram` (previous slug of `bhrumom/gpui-fabushi`, repo ID `1449467779`), `bhrumom/fabushi-desktop@78d076cb8cc7d1ec157974cb9e91df9f599f0a71` (absorbed into `bhrumom/gpui-fabushi/inherited/`)
@@ -20,9 +20,9 @@ The live Desktop product upstream (`bhrumom/gpui-telegram`, repo ID `1449467779`
 
 ### 1.2 Goal
 Build, verify, and release a standalone, 100% iOS-owned, Apple HIG-native iOS/iPadOS edition (`Fabushi`, `com.ombhrum.fabushi`) achieving full applicable product parity with **`bhrumom/gpui-fabushi@main` (`Fabushi v2.7.1`)** across staged milestones:
-- **Milestone A (`v2.0.0`, build `35`)**: Unify M2+M3+M4+M5 onto one integrated Swift 6 Apple HIG application registering all 5 concrete modules (`Auth`, `Security`, `Messaging`, `AgentStudio`, `Platform`) + Browser route, cut over default transport to HTTPS (`https://connect.ombhrum.com`), fix Swift 6 / Calls decode / `bot-browser` CI issues, rebaseline authority to `bhrumom/gpui-fabushi@f4dbe546`, and ship verified CI + Release (`ios-release.yml`) + dual-target signing (`ios-store-delivery.yml`).
-- **Milestone B (`v2.7.1`, build `36`)**: Vendor/integrate the 11 pending `v2.7.1` mobile crates (`fabushi_harness`, `opencode_core`, `browser-policy`, `fabushi_ui_specs`, `fabushi_subscription`, `atproto_{core,pds,relay}`, `bsky_{appview,feedgen,ozone}`), retire legacy `gpui_telegram_coding`/`magpie_gateway`, adopt offline `.fapp` `FabushiAppHost` + v2.6.1 `WKWebView` fixes, wire Subscriptions/Quotas/Link-Subscription, Durable Workflows & Cron, Remote MCP `/mcp` + `mcp.listAudit`, ATProto Community, Content Hub, and IM v2.6.0–v2.6.2 deltas.
-- **Milestone C (Final Release Closure)**: Burn down all 22 legacy Stratum A `-skip-testing` flags (`0` skipped tests), purge legacy Stratum A/B dead code, regenerate `fileLedgerMode: "current-main-complete"`, complete `NOTICE.md`/provenance clearance, and close all applicable `IOS-MAIN-AC-01..21` gates.
+- **Milestone A (`v2.0.0`, build `35` — merged)**: Unified M2+M3+M4+M5 onto one integrated Swift 6 Apple HIG application registering 5 concrete modules (`Auth`, `Security`, `Messaging`, `AgentStudio`, `Platform`) + Browser route, cut over default transport to HTTPS (`https://connect.ombhrum.com`), fixed Swift 6 / Calls decode / `bot-browser` CI issues, rebaselined authority to `bhrumom/gpui-fabushi@f4dbe546`, and shipped verified CI + Release (`ios-release.yml`) + dual-target signing (`ios-store-delivery.yml`).
+- **Milestone B (`v2.7.1`, build `36` — active delivery)**: Delivers all 5 `v2.7.1` product parity pillars across 6 concrete Swift 6 modules (`Auth`, `Security`, `Messaging`, `AgentStudio` + Workflows, `Platform` + Billing/UsageRings/Offline `.fapp`, `CommunityHub` + Content Hub + My Creations) and 42 Rust host JSON-RPC namespaces: (1) App Store Guideline 3.3.2-compliant offline `.fapp` Mini-App core + `FabushiAppHost` (`fabushi-app://`) + all 7 v2.6.1 `WKWebView` fixes, (2) Subscriptions, Dual `UsageRings`, StoreKit 2 server receipt verification (`POST /api/v1/billing/iap/verify`), & Link-Subscription OAuth/PKCE + Paste-Redirect Fallback, (3) Zero-Token Durable Workflows, 5-field Cron, `HumanCheckpoint` resume, & Official Remote MCP `/mcp` Connectors Gateway + `mcp.listAudit`, (4) Embedded ATProto/Bluesky Community, Content Hub (`books`/`music`/`games`/`appstore`/`marketplace`), & My Creations, and (5) IM v2.6.0–v2.6.2 polish (HTTP 200 Auth 2FA, `Document`/`Audio` captions, unified click/hold voice capture + explicit opt-in STT, streaming bot drafts, and zero-Telegram brand hygiene).
+- **Milestone C (Final Release Closure)**: Complete vendored migration of the 11 pending `v2.7.1` mobile crates & retirement of legacy `gpui_telegram_coding`/`magpie_gateway`, burn down all 22 legacy Stratum A `-skip-testing` flags (`0` skipped tests), purge legacy Stratum A/B dead code, regenerate `fileLedgerMode: "current-main-complete"`, complete `NOTICE.md`/provenance clearance, and close all applicable `IOS-MAIN-AC-01..21` gates.
 
 ### 1.3 Live Authority Pin & Naming Reconciliation
 - **Primary Live Desktop Authority**: `bhrumom/gpui-fabushi` (GitHub repository ID `1449467779`), branch **`main`**, **fixed-baseline pinned** (`"authorityPinMode": "fixed-baseline"`, `"pinnedByUserDirective": "2026-12-07T01:46:00Z"`) at **`Fabushi v2.7.1`** (`f4dbe5462d3236ce1b3a736b5915e49bda4c3265`).

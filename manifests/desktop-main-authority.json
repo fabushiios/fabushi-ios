@@ -15,8 +15,8 @@
   "releasePublishedAt": "2026-12-07T01:42:35Z",
   "observedAt": "2026-12-07",
   "targetIosRepository": "fabushiios/fabushi-ios",
-  "targetIosReleaseVersion": "2.0.0",
-  "targetIosBuildNumber": 35,
+  "targetIosReleaseVersion": "2.7.1",
+  "targetIosBuildNumber": 36,
   "canonicalSpec": "docs/specs/gpui-fabushi-main-ios-parity.md",
   "typoNote": {
     "requestedSlug": "bhrunom/gpui-telegram",
@@ -133,7 +133,7 @@
   "dependenciesReviewed": false,
   "completenessAccepted": false,
   "acceptanceAccepted": false,
-  "notes": "Spec-first fixed-baseline authority pin (authorityPinMode=fixed-baseline, pinnedByUserDirective=2026-12-07T01:46:00Z) locking bhrumom/gpui-fabushi@main (repo ID 1449467779, renamed from bhrumom/gpui-telegram) at Fabushi v2.7.1 commit f4dbe5462d3236ce1b3a736b5915e49bda4c3265 (annotated tag v2.7.1 object SHA a2c96cada113fa06ae2b6391166b66d18b72785a tagged 2026-12-07T01:42:35Z; latest published GitHub Release v2.7.0; rootTreeSha b3c4d39606b4294f813e1af5339aced359d7d4c4; 12343 blobs, 0 gitlinks, 3769 crates/** blobs across 30 directories = 10 vendored + 11 pendingUpstreamMobileCrates + 9 excludedDesktopCrates, plus 7713 inherited/** blobs). During Milestone A (target iOS 2.0.0 build 35), source/desktop_core retains 2 legacy mobile crates (gpui_telegram_coding, magpie_gateway) and 1 shared dir (gpui_telegram_common) pending Milestone B migration to fabushi_harness / gpui_telegram_agent and adoption of the 11 pending v2.7.1 mobile crates. Legacy bhrumom/fabushi-desktop@0ecf1326 per-file ledger chunks remain archived as historical predecessor provenance; --complete remains fail-closed blocked until fileLedgerMode == 'current-main-complete', pendingUpstreamMobileCrates is empty, retainedLegacyMobileCrates is empty, and all IOS-MAIN-AC-01..21 pass.",
+  "notes": "Spec-first fixed-baseline authority pin (authorityPinMode=fixed-baseline, pinnedByUserDirective=2026-12-07T01:46:00Z) locking bhrumom/gpui-fabushi@main (repo ID 1449467779, renamed from bhrumom/gpui-telegram) at Fabushi v2.7.1 commit f4dbe5462d3236ce1b3a736b5915e49bda4c3265 (annotated tag v2.7.1 object SHA a2c96cada113fa06ae2b6391166b66d18b72785a tagged 2026-12-07T01:42:35Z; latest published GitHub Release v2.7.0; rootTreeSha b3c4d39606b4294f813e1af5339aced359d7d4c4; 12343 blobs, 0 gitlinks, 3769 crates/** blobs across 30 directories = 10 vendored + 11 pendingUpstreamMobileCrates + 9 excludedDesktopCrates, plus 7713 inherited/** blobs). Milestone B (target iOS 2.7.1 build 36) delivers all 5 v2.7.1 product parity pillars across 6 concrete Swift 6 modules and 42 Rust host RPC namespaces while source/desktop_core retains 2 legacy mobile crates (gpui_telegram_coding, magpie_gateway) and 1 shared dir (gpui_telegram_common) pending Milestone C full vendored crate migration and retirement. Legacy bhrumom/fabushi-desktop@0ecf1326 per-file ledger chunks remain archived as historical predecessor provenance; --complete remains fail-closed blocked until fileLedgerMode == 'current-main-complete', pendingUpstreamMobileCrates is empty, retainedLegacyMobileCrates is empty, and all IOS-MAIN-AC-01..21 pass.",
   "iosVerificationRebaseline": {
     "observedAt": "2026-12-07",
     "preEvidenceIosHead": "8128951a71503a6f109ce0cb37618d022fe8e79a",

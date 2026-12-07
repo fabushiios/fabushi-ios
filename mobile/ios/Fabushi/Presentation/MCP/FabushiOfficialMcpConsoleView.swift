@@ -18,6 +18,9 @@ public struct FabushiOfficialMcpConsoleView: View {
     @State private var isKillSwitchConfirmPresented: Bool = false
     @State private var isRegisterServerSheetPresented: Bool = false
     @State private var isOfficialCatalogExpanded: Bool = false
+    @State private var invokingConnector: FabushiMcpConnectorDTO?
+    @State private var invokingToolName: String = ""
+    @State private var invokingArgsJson: String = "{}"
 
     // Register remote server sheet fields
     @State private var draftServerName: String = ""
@@ -53,12 +56,29 @@ public struct FabushiOfficialMcpConsoleView: View {
                     errorBanner(text: errorText, locale: locale)
                 }
 
-                stdioSandboxNotice(locale: locale)
-                oauthGrantsAndKillSwitchSection(locale: locale)
-                qrPollApprovalSection(locale: locale)
-                redactedAuditLogSection(locale: locale)
-                remoteServersSection(locale: locale)
-                officialCatalogAndLocalRegistrySection(locale: locale, isRegularWidth: isRegularWidth)
+                Picker("MCP Section", selection: $viewModel.activeSectionFilter) {
+                    ForEach(FabushiMcpConsoleSectionFilter.allCases) { section in
+                        Text(section.title(locale: locale)).tag(section)
+                    }
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("fabushi.v271.mcp.sectionPicker")
+
+                if viewModel.activeSectionFilter == .all {
+                    stdioSandboxNotice(locale: locale)
+                    oauthGrantsAndKillSwitchSection(locale: locale)
+                    qrPollApprovalSection(locale: locale)
+                    connectorsGatewaySection(locale: locale)
+                    redactedAuditLogSection(locale: locale)
+                    remoteServersSection(locale: locale)
+                    officialCatalogAndLocalRegistrySection(locale: locale, isRegularWidth: isRegularWidth)
+                } else if viewModel.activeSectionFilter == .connectors {
+                    connectorsGatewaySection(locale: locale)
+                    remoteServersSection(locale: locale)
+                } else {
+                    redactedAuditLogSection(locale: locale)
+                    officialCatalogAndLocalRegistrySection(locale: locale, isRegularWidth: isRegularWidth)
+                }
             }
             .padding(16)
         }
@@ -124,6 +144,10 @@ public struct FabushiOfficialMcpConsoleView: View {
         }
         .sheet(isPresented: $isRegisterServerSheetPresented) {
             registerServerSheet(locale: locale)
+                .environment(theme)
+        }
+        .sheet(item: $invokingConnector) { connector in
+            invokeConnectorToolSheet(connector: connector, locale: locale)
                 .environment(theme)
         }
     }
@@ -224,6 +248,31 @@ public struct FabushiOfficialMcpConsoleView: View {
                                             .padding(.horizontal, 8)
                                             .padding(.vertical, 4)
                                             .background(theme.surfaceElevated, in: Capsule())
+                                    }
+                                }
+                            }
+                        }
+
+                        ScrollView(.horizontal, showsIndicators: false) {
+                            HStack(spacing: 6) {
+                                if grant.allowsAllConnectors {
+                                    Label(
+                                        FabushiMcpV271Strings.text("connectors.allAllowed", locale: locale),
+                                        systemImage: "puzzlepiece.extension.fill"
+                                    )
+                                    .fabushiFont(.caption2)
+                                    .foregroundStyle(theme.accentColor)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 3)
+                                    .background(theme.accentColor.opacity(0.14), in: Capsule())
+                                } else {
+                                    ForEach(grant.allowedConnectorIds, id: \.self) { cid in
+                                        Text(cid)
+                                            .fabushiFont(.monospacedCaption)
+                                            .foregroundStyle(theme.accentColor)
+                                            .padding(.horizontal, 8)
+                                            .padding(.vertical, 3)
+                                            .background(theme.accentColor.opacity(0.14), in: Capsule())
                                     }
                                 }
                             }
@@ -369,15 +418,138 @@ public struct FabushiOfficialMcpConsoleView: View {
         .disabled(viewModel.pairTokenInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 
+    // MARK: - 2.5 v2.7.1 Unified Connectors Gateway (`/mcp` Device + Marketplace Connectors)
+
+    @ViewBuilder
+    private func connectorsGatewaySection(locale: FabushiLocale) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                FabushiSectionHeader(FabushiMcpV271Strings.text("connectors.sectionTitle", locale: locale))
+                Spacer(minLength: 4)
+                if viewModel.exposedConnectorToolCount > 0 {
+                    Text("\(viewModel.connectedRemoteConnectorCount) · \(viewModel.exposedConnectorToolCount) tools")
+                        .fabushiFont(.caption2)
+                        .foregroundStyle(theme.accentColor)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(theme.accentColor.opacity(0.14), in: Capsule())
+                }
+            }
+
+            if viewModel.connectors.isEmpty {
+                FabushiEmptyStateView(
+                    title: FabushiMcpV271Strings.text("connectors.emptyTitle", locale: locale),
+                    systemImage: "puzzlepiece.extension.fill",
+                    descriptionText: FabushiMcpV271Strings.text("connectors.emptyDesc", locale: locale),
+                    accessibilityID: "fabushi.v271.mcp.connectorsEmptyState"
+                )
+            } else {
+                ForEach(viewModel.connectors) { connector in
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill(connector.isHealthy ? theme.successColor : theme.warningColor)
+                                .frame(width: 8, height: 8)
+                                .accessibilityHidden(true)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(connector.name)
+                                    .fabushiFont(.headline)
+                                    .foregroundStyle(theme.textPrimary)
+                                let metaParts = [connector.kind, connector.transport, connector.accountLabel]
+                                    .compactMap { $0 }
+                                    .filter { !$0.isEmpty }
+                                    .joined(separator: " · ")
+                                Text(metaParts)
+                                    .fabushiFont(.monospacedCaption)
+                                    .foregroundStyle(theme.textSecondary)
+                            }
+                            Spacer(minLength: 4)
+                            Text("\(connector.toolCount)")
+                                .fabushiFont(.caption2)
+                                .fontWeight(.semibold)
+                                .foregroundStyle(theme.accentColor)
+                                .padding(.horizontal, 8)
+                                .padding(.vertical, 3)
+                                .background(theme.accentColor.opacity(0.14), in: Capsule())
+                        }
+
+                        if connector.requiresReauth {
+                            Label(
+                                connector.recoveryHint ?? FabushiMcpV271Strings.text("connectors.reauthRequired", locale: locale),
+                                systemImage: "exclamationmark.triangle.fill"
+                            )
+                            .fabushiFont(.caption)
+                            .foregroundStyle(theme.warningColor)
+                        }
+
+                        if !connector.tools.isEmpty {
+                            ScrollView(.horizontal, showsIndicators: false) {
+                                HStack(spacing: 6) {
+                                    ForEach(connector.tools) { tool in
+                                        Button {
+                                            invokingToolName = tool.name
+                                            invokingArgsJson = "{}"
+                                            invokingConnector = connector
+                                        } label: {
+                                            HStack(spacing: 4) {
+                                                Image(systemName: "play.fill")
+                                                    .fabushiFont(.caption2)
+                                                Text(tool.name)
+                                                    .fabushiFont(.monospacedCaption)
+                                            }
+                                            .foregroundStyle(theme.textPrimary)
+                                            .padding(.horizontal, 9)
+                                            .padding(.vertical, 6)
+                                            .background(theme.surfaceElevated, in: Capsule())
+                                        }
+                                        .buttonStyle(.plain)
+                                        .accessibilityIdentifier("fabushi.v271.mcp.connectorTool.\(tool.name)")
+                                    }
+                                }
+                            }
+                        } else if connector.remoteExecutable {
+                            FabushiGlassPillButton(
+                                title: FabushiMcpV271Strings.text("connectors.invokeButton", locale: locale),
+                                systemImage: "bolt.horizontal.fill",
+                                accessibilityID: "fabushi.v271.mcp.invokeConnector.\(connector.slug)",
+                                isProminent: false
+                            ) {
+                                invokingToolName = ""
+                                invokingArgsJson = "{}"
+                                invokingConnector = connector
+                            }
+                        }
+                    }
+                    .padding(12)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(theme.surfaceSecondary, in: RoundedRectangle(cornerRadius: FabushiLayoutMetrics.cardCornerRadius, style: .continuous))
+                    .accessibilityElement(children: .contain)
+                    .accessibilityIdentifier("fabushi.v271.mcp.connectorCard.\(connector.slug)")
+                }
+            }
+        }
+    }
+
     // MARK: - 3. Redacted Tool Audit Log (`FabushiAccessibilityIDs.Studio.mcpAuditLogList`)
 
     @ViewBuilder
     private func redactedAuditLogSection(locale: FabushiLocale) -> some View {
         VStack(alignment: .leading, spacing: 10) {
-            FabushiSectionHeader(FabushiAgentStudioStrings.text("m4.mcp.auditSection", locale: locale))
+            HStack(spacing: 8) {
+                FabushiSectionHeader(FabushiAgentStudioStrings.text("m4.mcp.auditSection", locale: locale))
+                Spacer(minLength: 4)
+                if !viewModel.isServerAuditPendingM6 && viewModel.serverAuditTotal > 0 {
+                    Text("\(FabushiMcpV271Strings.text("audit.liveSyncBadge", locale: locale)) (\(viewModel.serverAuditTotal))")
+                        .fabushiFont(.caption2)
+                        .foregroundStyle(theme.successColor)
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 3)
+                        .background(theme.successColor.opacity(0.14), in: Capsule())
+                }
+            }
 
             if viewModel.isServerAuditPendingM6 {
-                Text(FabushiAgentStudioStrings.text("m4.mcp.auditPendingM6Notice", locale: locale))
+                Text(FabushiMcpV271Strings.text("audit.legacyServerNotice", locale: locale))
                     .fabushiFont(.caption)
                     .foregroundStyle(theme.textSecondary)
                     .padding(10)
@@ -520,7 +692,7 @@ public struct FabushiOfficialMcpConsoleView: View {
         }
     }
 
-    // MARK: - 5. Official 31-Tool / 14-Scope Catalog & Embedded Local Registry Tools
+    // MARK: - 5. Official v2.7.1 33-Tool / 16-Scope Catalog, Resources & Embedded Local Registry Tools
 
     @ViewBuilder
     private func officialCatalogAndLocalRegistrySection(locale: FabushiLocale, isRegularWidth: Bool) -> some View {
@@ -532,7 +704,7 @@ public struct FabushiOfficialMcpConsoleView: View {
                     ? [GridItem(.flexible(), spacing: 8), GridItem(.flexible(), spacing: 8)]
                     : [GridItem(.flexible())]
                 LazyVGrid(columns: columns, spacing: 8) {
-                    ForEach(FabushiMcpOfficialCatalog.officialTools) { spec in
+                    ForEach(FabushiMcpOfficialCatalog.v271OfficialTools) { spec in
                         HStack(spacing: 8) {
                             Text(spec.name)
                                 .fabushiFont(.monospacedCaption)
@@ -547,13 +719,33 @@ public struct FabushiOfficialMcpConsoleView: View {
                     }
                 }
                 .padding(.top, 8)
+
+                VStack(alignment: .leading, spacing: 6) {
+                    Text(FabushiMcpV271Strings.text("connectors.resourcesTitle", locale: locale))
+                        .fabushiFont(.caption)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(theme.textSecondary)
+                        .padding(.top, 8)
+                    ScrollView(.horizontal, showsIndicators: false) {
+                        HStack(spacing: 6) {
+                            ForEach(FabushiMcpOfficialCatalog.supportedResources, id: \.self) { uri in
+                                Text(uri)
+                                    .fabushiFont(.monospacedCaption)
+                                    .foregroundStyle(theme.accentColor)
+                                    .padding(.horizontal, 8)
+                                    .padding(.vertical, 4)
+                                    .background(theme.surfaceElevated, in: Capsule())
+                            }
+                        }
+                    }
+                }
             } label: {
                 Text(
                     FabushiAgentStudioStrings.format(
                         "m4.mcp.officialCatalogFormat",
                         locale: locale,
-                        Int32(FabushiMcpOfficialCatalog.officialTools.count),
-                        Int32(FabushiMcpOfficialCatalog.supportedScopes.count)
+                        Int32(FabushiMcpOfficialCatalog.v271OfficialTools.count),
+                        Int32(FabushiMcpOfficialCatalog.v271SupportedScopes.count)
                     )
                 )
                 .fabushiFont(.subheadline)
@@ -650,6 +842,87 @@ public struct FabushiOfficialMcpConsoleView: View {
                     }
                     .disabled(draftServerName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     .fabushiMinimumTouchTarget()
+                }
+            }
+        }
+    }
+
+    // MARK: - Modal Invoke Connector Tool Sheet (`mcp.callConnectorTool`)
+
+    @ViewBuilder
+    private func invokeConnectorToolSheet(connector: FabushiMcpConnectorDTO, locale: FabushiLocale) -> some View {
+        NavigationStack {
+            Form {
+                Section(connector.name) {
+                    if !connector.tools.isEmpty {
+                        Picker("Tool", selection: $invokingToolName) {
+                            ForEach(connector.tools) { tool in
+                                Text(tool.name).tag(tool.name)
+                            }
+                        }
+                    } else {
+                        TextField("Tool name", text: $invokingToolName)
+                            .fabushiFont(.monospacedCaption)
+                            .textInputAutocapitalization(.never)
+                            .autocorrectionDisabled()
+                    }
+
+                    TextField(
+                        FabushiMcpV271Strings.text("connectors.argsPlaceholder", locale: locale),
+                        text: $invokingArgsJson,
+                        axis: .vertical
+                    )
+                    .fabushiFont(.monospacedCaption)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .lineLimit(3...6)
+                    .accessibilityIdentifier("fabushi.v271.mcp.invokeArgsField")
+                }
+
+                if let result = viewModel.lastConnectorCallResult,
+                   result.connector == connector.appId || result.connector == connector.slug
+                {
+                    Section(FabushiMcpV271Strings.text("connectors.resultSection", locale: locale)) {
+                        Text(result.textPreview)
+                            .fabushiFont(.monospacedCaption)
+                            .foregroundStyle(result.isError ? theme.destructiveColor : theme.textPrimary)
+                    }
+                }
+            }
+            .navigationTitle(FabushiMcpV271Strings.text("connectors.invokeSheetTitle", locale: locale))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button(FabushiAgentStudioStrings.text("m4.common.close", locale: locale)) {
+                        invokingConnector = nil
+                    }
+                    .fabushiMinimumTouchTarget()
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Button(FabushiMcpV271Strings.text("connectors.runAction", locale: locale)) {
+                        Task { @MainActor in
+                            let parsedArgs: FabushiJSONValue
+                            if let data = invokingArgsJson.data(using: .utf8),
+                               let decoded = try? JSONDecoder().decode(FabushiJSONValue.self, from: data),
+                               case .object = decoded
+                            {
+                                parsedArgs = decoded
+                            } else {
+                                parsedArgs = .object([:])
+                            }
+                            _ = await viewModel.callConnectorTool(
+                                connector: connector.appId,
+                                toolName: invokingToolName,
+                                arguments: parsedArgs
+                            )
+                        }
+                    }
+                    .disabled(
+                        viewModel.isCallingConnectorTool
+                            || invokingToolName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                    )
+                    .fabushiMinimumTouchTarget()
+                    .accessibilityIdentifier("fabushi.v271.mcp.invokeRunButton")
                 }
             }
         }

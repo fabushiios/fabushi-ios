@@ -22,8 +22,10 @@ public final class FabushiEconomyViewModel {
     public private(set) var storeKitDisplayPrices: [String: String] = [:]
     public private(set) var localVerifiedStoreKitProductIds: [String] = []
     public private(set) var lastStoreKitStatusMessage: String? = nil
+    public private(set) var lastVerifiedIapReceipt: FabushiIapVerifyResponseDto? = nil
 
-    /// Honest BLK-04 disclosure (server-side StoreKit 2 JWS receipt/entitlement binding unprovisioned).
+    /// Honest BLK-04 disclosure retained for settings parity while StoreKit 2 JWS verification is
+    /// wired end-to-end to `POST /api/v1/billing/iap/verify` (`billing.verifyIap`).
     public let isBlk04StoreKitDisclosureVisible: Bool = true
     /// Honest BLK-03 disclosure (TON on-chain signing & broadcast are upstream_not_implemented).
     public let isBlk03TonDisclosureVisible: Bool = true
@@ -93,6 +95,7 @@ public final class FabushiEconomyViewModel {
         lastRedeemResult = nil
         localVerifiedStoreKitProductIds = []
         lastStoreKitStatusMessage = nil
+        lastVerifiedIapReceipt = nil
         lastErrorMessage = nil
         isLoading = false
         isRestoringPurchases = false
@@ -350,6 +353,67 @@ public final class FabushiEconomyViewModel {
         }
     }
 
+    /// Submits a verified StoreKit 2 JWS transaction directly to `POST /api/v1/billing/iap/verify`
+    /// via Rust `billing.verifyIap`, refreshing membership state on success and surfacing honest
+    /// server/offline errors on failure.
+    @discardableResult
+    public func verifyStoreKitJwsWithServer(
+        signedTransactionInfo: String,
+        productId: String? = nil,
+        transactionId: String? = nil,
+        locale: FabushiLocale = .en
+    ) async -> FabushiIapVerifyResponseDto? {
+        reconcileAccountScopeIfNeeded()
+        let trimmedJws = signedTransactionInfo.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedJws.isEmpty else {
+            lastErrorMessage = locale == .zhHans ? "缺少 StoreKit 2 交易凭据" : "Missing StoreKit 2 signed JWS"
+            return nil
+        }
+        let capturedGen = coordinator.accountScopeGeneration
+
+        struct VerifyIapParams: Encodable, Sendable {
+            let provider: String
+            let signed_transaction_info: String
+            let product_id: String?
+            let transaction_id: String?
+        }
+
+        do {
+            let verified: FabushiIapVerifyResponseDto = try await coordinator.dispatchFenced(
+                method: FabushiRPCNamespace.billing.method("verifyIap"),
+                params: VerifyIapParams(
+                    provider: "apple",
+                    signed_transaction_info: trimmedJws,
+                    product_id: productId,
+                    transaction_id: transactionId
+                )
+            )
+            guard coordinator.accountScopeGeneration == capturedGen else { return nil }
+            lastVerifiedIapReceipt = verified
+            lastErrorMessage = nil
+            lastStoreKitStatusMessage = "\(verified.productId): \(verified.ok ? "verified" : "rejected")"
+            if verified.ok {
+                if let member: FabushiMembershipStatusDto = try? await coordinator.dispatchFenced(
+                    method: FabushiRPCNamespace.wallet.method("checkMembership"),
+                    params: FabushiEmptyParams()
+                ), coordinator.accountScopeGeneration == capturedGen {
+                    membership = member
+                }
+                router.toastController.showNonChatToast(
+                    FabushiPlatformStrings.text(.economyPremiumActiveBadge, locale: locale),
+                    isError: false
+                )
+            }
+            return verified
+        } catch {
+            guard coordinator.accountScopeGeneration == capturedGen else { return nil }
+            lastStoreKitStatusMessage = error.localizedDescription
+            lastErrorMessage = error.localizedDescription
+            router.toastController.showNonChatToast(error.localizedDescription, isError: true)
+            return nil
+        }
+    }
+
     public func purchaseViaStoreKit(
         option: FabushiStoreKitPlanOption,
         compactJWS: String? = nil,
@@ -361,38 +425,50 @@ public final class FabushiEconomyViewModel {
         lastErrorMessage = nil
         defer { isPurchasing = false }
 
-        let paymentId = UUID().uuidString.lowercased()
-        let verifyPath = "/v1/pay/intents/\(paymentId)/apple/verify"
-
         do {
-            let receipt: FabushiPayReceipt
+            guard let product = try await Product.products(for: [option.productId]).first else {
+                throw FabushiPayStoreKitError.productUnavailable
+            }
+
+            let purchaseResult: Product.PurchaseResult
             if let jws = compactJWS, !jws.isEmpty {
                 if #available(iOS 18.4, *) {
-                    receipt = try await payStoreKit.purchaseAdvancedCommerce(
-                        paymentId: paymentId,
-                        genericProductId: option.productId,
-                        compactJWS: jws,
-                        verifyPath: verifyPath
-                    )
+                    let advData = try FabushiPayStoreKit.advancedCommerceRequestData(compactJWS: jws)
+                    purchaseResult = try await product.purchase(options: [
+                        .custom(key: "advancedCommerceData", value: advData)
+                    ])
                 } else {
                     throw FabushiPayStoreKitError.advancedCommerceUnavailable
                 }
             } else {
-                receipt = try await payStoreKit.purchase(
-                    paymentId: paymentId,
-                    productId: option.productId,
-                    verifyPath: verifyPath
-                )
+                purchaseResult = try await product.purchase()
             }
+
             guard coordinator.accountScopeGeneration == capturedGen else { return }
-            lastStoreKitStatusMessage = "\(receipt.sku): \(receipt.status)"
-            router.toastController.showNonChatToast(
-                FabushiPlatformStrings.text(.economyPremiumActiveBadge, locale: locale),
-                isError: false
-            )
+
+            switch purchaseResult {
+            case .success(let verification):
+                guard case .verified(let transaction) = verification else {
+                    throw FabushiPayStoreKitError.unverifiedTransaction
+                }
+                let serverVerified = await verifyStoreKitJwsWithServer(
+                    signedTransactionInfo: verification.jwsRepresentation,
+                    productId: transaction.productID,
+                    transactionId: String(transaction.id),
+                    locale: locale
+                )
+                if serverVerified?.ok == true {
+                    await transaction.finish()
+                }
+            case .pending:
+                throw FabushiPayStoreKitError.pending
+            case .userCancelled:
+                throw FabushiPayStoreKitError.userCancelled
+            @unknown default:
+                throw FabushiPayStoreKitError.invalidServerResponse
+            }
         } catch {
             guard coordinator.accountScopeGeneration == capturedGen else { return }
-            // Honest BLK-04 feedback when App Store product or server JWS verification is unprovisioned.
             lastStoreKitStatusMessage = error.localizedDescription
             lastErrorMessage = error.localizedDescription
             router.toastController.showNonChatToast(error.localizedDescription, isError: true)
@@ -406,29 +482,38 @@ public final class FabushiEconomyViewModel {
         lastErrorMessage = nil
         defer { isRestoringPurchases = false }
 
-        let expectedSkus = Set(FabushiStoreKitPlanOption.canonicalCatalog.map(\.sku))
         do {
-            let receipt = try await payStoreKit.restore(expectedSkus: expectedSkus)
-            guard coordinator.accountScopeGeneration == capturedGen else { return }
-            lastStoreKitStatusMessage = "\(receipt.sku): \(receipt.status)"
-            router.toastController.showNonChatToast(
-                FabushiPlatformStrings.text(.economyPremiumActiveBadge, locale: locale),
-                isError: false
-            )
-            return
+            try await AppStore.sync()
         } catch {
             guard coordinator.accountScopeGeneration == capturedGen else { return }
-            // Also inspect local StoreKit 2 current entitlements directly so client-side App Store
-            // sync state is honestly reflected while server JWS binding remains disclosed under BLK-04.
-            var verifiedIds: [String] = []
-            for await verification in Transaction.currentEntitlements {
-                if case .verified(let transaction) = verification {
-                    verifiedIds.append(transaction.productID)
+            lastStoreKitStatusMessage = error.localizedDescription
+            lastErrorMessage = error.localizedDescription
+            router.toastController.showNonChatToast(error.localizedDescription, isError: true)
+            return
+        }
+
+        var verifiedIds: [String] = []
+        var serverConfirmedCount = 0
+        for await verification in Transaction.currentEntitlements {
+            guard coordinator.accountScopeGeneration == capturedGen else { return }
+            if case .verified(let transaction) = verification {
+                verifiedIds.append(transaction.productID)
+                if let verified = await verifyStoreKitJwsWithServer(
+                    signedTransactionInfo: verification.jwsRepresentation,
+                    productId: transaction.productID,
+                    transactionId: String(transaction.id),
+                    locale: locale
+                ), verified.ok {
+                    serverConfirmedCount += 1
+                    await transaction.finish()
                 }
             }
-            guard coordinator.accountScopeGeneration == capturedGen else { return }
-            localVerifiedStoreKitProductIds = verifiedIds
-            let summary = error.localizedDescription
+        }
+        guard coordinator.accountScopeGeneration == capturedGen else { return }
+        localVerifiedStoreKitProductIds = verifiedIds
+
+        if serverConfirmedCount == 0 && lastErrorMessage == nil {
+            let summary = FabushiPayStoreKitError.noRestorablePurchase.localizedDescription
             lastStoreKitStatusMessage = summary
             router.toastController.showNonChatToast(summary, isError: true)
         }

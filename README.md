@@ -7,6 +7,6 @@ Standalone native Apple HIG iOS/iPadOS product aligned with the canonical Fabush
 - Default server endpoint: `https://connect.ombhrum.com` (user-configurable self-hosted server; zero Telegram servers)
 - Canonical migration Spec: `docs/specs/gpui-fabushi-main-ios-parity.md`
 - Machine authority lock: `manifests/desktop-main-authority.json`
-- Current Milestone A target release: `v2.0.0` (build `35`) — unifying all 5 Swift 6 native Apple HIG modules (`Auth`, `Security`, `Messaging`, `AgentStudio`, `Platform`), Browser routing, production HTTPS endpoint, and automated CI/Release pipelines; Milestone B/C tracks `v2.7.1` (build `36`) parity and full `IOS-MAIN-AC-01..21` closure.
+- Current Milestone B target release: `v2.7.1` (build `36`) — building on Milestone A (`v2.0.0`, build `35`) with all 6 Swift 6 native Apple HIG modules (`Auth`, `Security`, `Messaging`, `AgentStudio` + Workflows, `Platform` + Billing/UsageRings/Offline `.fapp` Store, `CommunityHub` + Content Hub + My Creations), 42 Rust C-ABI JSON-RPC namespaces, v2.6.0–v2.6.2 IM parity, and Official Remote MCP `/mcp` Connectors Gateway; Milestone C tracks full vendored crate convergence and `IOS-MAIN-AC-01..21` closure.
 
 Only GitHub Actions or a user-approved remote runtime runs executable build/test/validation. No shared Fabushi runtime repository or external Desktop source checkout is required at iOS build/runtime — all vendored pure-Rust core crates (`source/desktop_core/`), C-ABI host bridge (`source/host/`), and SwiftUI/UIKit sources (`mobile/ios/`) are 100% iOS-owned.

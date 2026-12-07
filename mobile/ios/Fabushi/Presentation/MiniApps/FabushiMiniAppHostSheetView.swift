@@ -164,6 +164,13 @@ public struct FabushiMiniAppHostSheetView: View {
                 }
             }
         }
+        .sheet(isPresented: $viewModel.isOfflineFappStorePresented) {
+            FabushiOfflineFappStoreView(
+                appId: nil,
+                coordinator: viewModel.coordinator,
+                router: viewModel.router
+            )
+        }
     }
 
     // MARK: - Mini Apps Catalog View
@@ -240,6 +247,50 @@ public struct FabushiMiniAppHostSheetView: View {
                 }
                 .fabushiMinimumTouchTarget()
                 .accessibilityIdentifier(FabushiAccessibilityIDs.MiniApp.globalDharmaCard)
+
+                // Offline `.fapp` Store Card (v2.7.1 Zero-JIT Signed Local-First Mini-Apps)
+                Button {
+                    viewModel.isOfflineFappStorePresented = true
+                } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "shippingbox.fill")
+                            .fabushiFont(.title2)
+                            .foregroundStyle(theme.accentColor)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(
+                                FabushiPlatformStrings.text(
+                                    locale,
+                                    en: "Offline .fapp Store",
+                                    zhHans: "离线 .fapp 小程序商店"
+                                )
+                            )
+                            .fabushiFont(.headline)
+                            .foregroundStyle(theme.textPrimary)
+                            Text(
+                                FabushiPlatformStrings.text(
+                                    locale,
+                                    en: "Ed25519 verified offline packages · L1 Native & L2 Sandbox",
+                                    zhHans: "Ed25519 验签离线包 · 原生 L1 与沙盒 L2 运行时"
+                                )
+                            )
+                            .fabushiFont(.caption)
+                            .foregroundStyle(theme.textSecondary)
+                            .multilineTextAlignment(.leading)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .fabushiFont(.caption)
+                            .foregroundStyle(theme.textMuted)
+                    }
+                    .padding(14)
+                    .background(theme.surfaceSecondary, in: RoundedRectangle(cornerRadius: FabushiLayoutMetrics.cardCornerRadius, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: FabushiLayoutMetrics.cardCornerRadius, style: .continuous)
+                            .strokeBorder(theme.hairlineBorder, lineWidth: 0.75)
+                    )
+                }
+                .fabushiMinimumTouchTarget()
+                .accessibilityIdentifier("fabushi.v271.miniapp.offlineFappStoreCard")
 
                 // D16-01 Prominent Built-in Browser & Apps Launcher Card
                 Button {
@@ -397,6 +448,30 @@ public struct FabushiMiniAppHostSheetView: View {
             .padding(.horizontal, 14)
             .padding(.vertical, 8)
             .background(theme.surfaceTopBar)
+
+            if let navError = viewModel.navigationErrorMessage {
+                HStack(spacing: 10) {
+                    Image(systemName: "wifi.exclamationmark")
+                        .foregroundStyle(theme.warningColor)
+                    Text(navError)
+                        .fabushiFont(.caption)
+                        .foregroundStyle(theme.textPrimary)
+                        .lineLimit(2)
+                    Spacer()
+                    Button(FabushiPlatformStrings.text(.retry, locale: locale)) {
+                        viewModel.reloadActiveSessionIgnoringCache()
+                    }
+                    .fabushiFont(.caption)
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .fabushiMinimumTouchTarget()
+                    .accessibilityIdentifier("fabushi.v271.miniapp.reloadButton")
+                }
+                .padding(.horizontal, 14)
+                .padding(.vertical, 8)
+                .background(theme.warningColor.opacity(0.14))
+                .accessibilityIdentifier("fabushi.v271.miniapp.navigationErrorBanner")
+            }
 
             if let errorMsg = viewModel.webMcpErrorMessage {
                 HStack(spacing: 8) {

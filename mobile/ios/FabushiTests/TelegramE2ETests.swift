@@ -213,7 +213,7 @@ public final class TelegramE2ETests: XCTestCase, @unchecked Sendable {
         let dir = try makeTempDir("aggregate")
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        XCTAssertEqual(FabushiRPCNamespace.allCases.count, 33, "All 33 wired Rust namespaces must be registered")
+        XCTAssertEqual(FabushiRPCNamespace.allCases.count, 42, "All 42 wired Rust namespaces must be registered")
 
         let host = FabushiRustHostActor()
         try await host.initialize(config: FabushiHostConfig(

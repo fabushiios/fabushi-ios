@@ -1127,8 +1127,8 @@ public enum FabushiMessageContent: Codable, Sendable, Equatable, Hashable {
     case generativeCard(FabushiGenerativeCard)
     case photo(fileId: String, caption: String?, width: UInt32, height: UInt32)
     case video(fileId: String, duration: UInt32, width: UInt32, height: UInt32, caption: String?)
-    case audio(fileId: String, duration: UInt32, title: String?, performer: String?)
-    case document(fileId: String, fileName: String, mimeType: String, sizeBytes: UInt64)
+    case audio(fileId: String, duration: UInt32, title: String?, performer: String?, caption: String? = nil)
+    case document(fileId: String, fileName: String, mimeType: String, sizeBytes: UInt64, caption: String? = nil)
     case encrypted(rawEnvelopeJSON: String)
     case extended(kind: String, rawJSON: String)
 
@@ -1175,11 +1175,42 @@ public enum FabushiMessageContent: Codable, Sendable, Equatable, Hashable {
         let duration: UInt32
         let title: String?
         let performer: String?
+        let caption: String?
         enum CodingKeys: String, CodingKey {
             case fileId = "file_id"
             case duration
+            case durationSeconds = "duration_seconds"
             case title
             case performer
+            case caption
+        }
+
+        init(fileId: String, duration: UInt32, title: String?, performer: String?, caption: String?) {
+            self.fileId = fileId
+            self.duration = duration
+            self.title = title
+            self.performer = performer
+            self.caption = caption
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            self.fileId = try container.decode(String.self, forKey: .fileId)
+            self.duration = try container.decodeIfPresent(UInt32.self, forKey: .duration)
+                ?? container.decodeIfPresent(UInt32.self, forKey: .durationSeconds)
+                ?? 0
+            self.title = try container.decodeIfPresent(String.self, forKey: .title)
+            self.performer = try container.decodeIfPresent(String.self, forKey: .performer)
+            self.caption = try container.decodeIfPresent(String.self, forKey: .caption)
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(fileId, forKey: .fileId)
+            try container.encode(duration, forKey: .duration)
+            try container.encodeIfPresent(title, forKey: .title)
+            try container.encodeIfPresent(performer, forKey: .performer)
+            try container.encodeIfPresent(caption, forKey: .caption)
         }
     }
 
@@ -1188,11 +1219,39 @@ public enum FabushiMessageContent: Codable, Sendable, Equatable, Hashable {
         let fileName: String
         let mimeType: String
         let sizeBytes: UInt64
+        let caption: String?
         enum CodingKeys: String, CodingKey {
             case fileId = "file_id"
             case fileName = "file_name"
             case mimeType = "mime_type"
             case sizeBytes = "size_bytes"
+            case caption
+        }
+
+        init(fileId: String, fileName: String, mimeType: String, sizeBytes: UInt64, caption: String?) {
+            self.fileId = fileId
+            self.fileName = fileName
+            self.mimeType = mimeType
+            self.sizeBytes = sizeBytes
+            self.caption = caption
+        }
+
+        init(from decoder: Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            self.fileId = try container.decode(String.self, forKey: .fileId)
+            self.fileName = try container.decodeIfPresent(String.self, forKey: .fileName) ?? ""
+            self.mimeType = try container.decodeIfPresent(String.self, forKey: .mimeType) ?? "application/octet-stream"
+            self.sizeBytes = try container.decodeIfPresent(UInt64.self, forKey: .sizeBytes) ?? 0
+            self.caption = try container.decodeIfPresent(String.self, forKey: .caption)
+        }
+
+        func encode(to encoder: Encoder) throws {
+            var container = encoder.container(keyedBy: CodingKeys.self)
+            try container.encode(fileId, forKey: .fileId)
+            try container.encode(fileName, forKey: .fileName)
+            try container.encode(mimeType, forKey: .mimeType)
+            try container.encode(sizeBytes, forKey: .sizeBytes)
+            try container.encodeIfPresent(caption, forKey: .caption)
         }
     }
 
@@ -1235,11 +1294,11 @@ public enum FabushiMessageContent: Codable, Sendable, Equatable, Hashable {
                 return
             case "Audio":
                 let a = try container.decode(AudioData.self, forKey: .data)
-                self = .audio(fileId: a.fileId, duration: a.duration, title: a.title, performer: a.performer)
+                self = .audio(fileId: a.fileId, duration: a.duration, title: a.title, performer: a.performer, caption: a.caption)
                 return
             case "Document":
                 let d = try container.decode(DocumentData.self, forKey: .data)
-                self = .document(fileId: d.fileId, fileName: d.fileName, mimeType: d.mimeType, sizeBytes: d.sizeBytes)
+                self = .document(fileId: d.fileId, fileName: d.fileName, mimeType: d.mimeType, sizeBytes: d.sizeBytes, caption: d.caption)
                 return
             case "Encrypted":
                 let raw = (try? container.decode(FabushiJSONValue.self, forKey: .data)) ?? .null
@@ -1289,12 +1348,12 @@ public enum FabushiMessageContent: Codable, Sendable, Equatable, Hashable {
         case .video(let fileId, let duration, let width, let height, let caption):
             try container.encode("Video", forKey: .type)
             try container.encode(VideoData(fileId: fileId, duration: duration, width: width, height: height, caption: caption), forKey: .data)
-        case .audio(let fileId, let duration, let title, let performer):
+        case .audio(let fileId, let duration, let title, let performer, let caption):
             try container.encode("Audio", forKey: .type)
-            try container.encode(AudioData(fileId: fileId, duration: duration, title: title, performer: performer), forKey: .data)
-        case .document(let fileId, let fileName, let mimeType, let sizeBytes):
+            try container.encode(AudioData(fileId: fileId, duration: duration, title: title, performer: performer, caption: caption), forKey: .data)
+        case .document(let fileId, let fileName, let mimeType, let sizeBytes, let caption):
             try container.encode("Document", forKey: .type)
-            try container.encode(DocumentData(fileId: fileId, fileName: fileName, mimeType: mimeType, sizeBytes: sizeBytes), forKey: .data)
+            try container.encode(DocumentData(fileId: fileId, fileName: fileName, mimeType: mimeType, sizeBytes: sizeBytes, caption: caption), forKey: .data)
         case .encrypted(let rawEnvelopeJSON):
             try container.encode("Encrypted", forKey: .type)
             if let data = rawEnvelopeJSON.data(using: .utf8),
@@ -1319,8 +1378,16 @@ public enum FabushiMessageContent: Codable, Sendable, Equatable, Hashable {
         case .text(let text, _): return text
         case .photo(_, let caption, _, _): return caption ?? "[Photo]"
         case .video(_, _, _, _, let caption): return caption ?? "[Video]"
-        case .audio(_, _, let title, _): return title ?? "[Audio]"
-        case .document(_, let fileName, _, _): return fileName
+        case .audio(_, _, let title, _, let caption):
+            if let cap = caption?.trimmingCharacters(in: .whitespacesAndNewlines), !cap.isEmpty {
+                return cap
+            }
+            return title ?? "[Audio]"
+        case .document(_, let fileName, _, _, let caption):
+            if let cap = caption?.trimmingCharacters(in: .whitespacesAndNewlines), !cap.isEmpty {
+                return cap
+            }
+            return fileName
         case .media(let m): return m.caption ?? m.fileName ?? "[Media]"
         case .voice: return "[Voice]"
         case .videoNote: return "[Video Message]"
@@ -3548,12 +3615,249 @@ public struct FabushiBotActivityState: Codable, Sendable, Equatable, Hashable {
         return !lower.isEmpty && lower != "idle" && lower != "done" && lower != "completed" && lower != "stopped"
     }
 
+    public var isStreamingDraft: Bool {
+        state.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "streaming_draft"
+    }
+
+    public var streamingDraftText: String? {
+        guard isStreamingDraft, let detail, !detail.isEmpty else { return nil }
+        return detail
+    }
+
     public init(chatId: Int64, botUserId: Int64, state: String, detail: String? = nil, updatedAtMs: Int64 = FabushiWireDateParser.nowMs()) {
         self.chatId = chatId
         self.botUserId = botUserId
         self.state = state
         self.detail = detail
         self.updatedAtMs = updatedAtMs
+    }
+}
+
+/// Live incremental bot reply draft broadcast by `sendMessageDraft` (`v2.6.2`).
+public struct FabushiStreamingBotDraft: Codable, Sendable, Equatable, Hashable {
+    public let chatId: Int64
+    public let botUserId: Int64
+    public var draftId: Int64?
+    public var topicId: Int64?
+    public var text: String
+    public var updatedAtMs: Int64
+
+    public var streamKey: String {
+        "\(chatId):\(botUserId):\(draftId ?? 0)"
+    }
+
+    public init(
+        chatId: Int64,
+        botUserId: Int64,
+        draftId: Int64? = nil,
+        topicId: Int64? = nil,
+        text: String,
+        updatedAtMs: Int64 = FabushiWireDateParser.nowMs()
+    ) {
+        self.chatId = chatId
+        self.botUserId = botUserId
+        self.draftId = draftId
+        self.topicId = topicId
+        self.text = text
+        self.updatedAtMs = updatedAtMs
+    }
+}
+
+/// Causal EMA leaky-bucket progressive text reveal smoother (`LineReveal` parity with
+/// `opencode_core::streaming::LineReveal`) featuring 80 ms linear end-drain, Reduce Motion
+/// immediate flush, replay prevention, and Markdown-safe prefix snapping so partial tokens
+/// never flicker while streaming.
+public struct FabushiStreamingLineReveal: Sendable, Equatable {
+    public static let minRefreshHz: Double = 60.0
+    public static let maxRefreshHz: Double = 120.0
+    public static let defaultEndDrainMs: Double = 80.0
+
+    public var refreshHz: Double
+    public var endDrainMs: Double
+    public var reducedMotion: Bool
+
+    public private(set) var activeStreamKey: String?
+    public private(set) var fullText: String = ""
+    public private(set) var revealedCharacters: Double = 0.0
+    public private(set) var emaBatchDtMs: Double = 60.0
+    public private(set) var timeSinceLastBatchMs: Double = 0.0
+    public private(set) var isFinished: Bool = false
+    public private(set) var drainRemainingMs: Double = 0.0
+    public private(set) var seenStreamKeys: Set<String> = []
+
+    public init(
+        refreshHz: Double = 60.0,
+        endDrainMs: Double = 80.0,
+        reducedMotion: Bool = false
+    ) {
+        self.refreshHz = min(Self.maxRefreshHz, max(Self.minRefreshHz, refreshHz.isFinite ? refreshHz : Self.minRefreshHz))
+        self.endDrainMs = endDrainMs.isFinite ? max(0.0, endDrainMs) : Self.defaultEndDrainMs
+        self.reducedMotion = reducedMotion
+    }
+
+    public mutating func setReducedMotion(_ enabled: Bool) {
+        reducedMotion = enabled
+        if enabled {
+            revealedCharacters = Double(fullText.count)
+            drainRemainingMs = 0.0
+        }
+    }
+
+    /// Binds or cumulatively updates the active streaming bot draft without resetting
+    /// the revealed cursor when incoming snapshots extend the current text prefix.
+    public mutating func update(
+        streamKey: String,
+        text: String,
+        observedBatchDtMs: Double? = nil
+    ) {
+        if activeStreamKey != streamKey {
+            let skip = seenStreamKeys.contains(streamKey) || reducedMotion
+            activeStreamKey = streamKey
+            fullText = text
+            isFinished = false
+            drainRemainingMs = 0.0
+            timeSinceLastBatchMs = 0.0
+            emaBatchDtMs = 60.0
+            revealedCharacters = skip ? Double(text.count) : 0.0
+            return
+        }
+
+        let previous = fullText
+        if text == previous { return }
+        fullText = text
+        isFinished = false
+        drainRemainingMs = 0.0
+
+        if !text.hasPrefix(previous) {
+            revealedCharacters = min(revealedCharacters, Double(text.count))
+        }
+
+        let rawDt = observedBatchDtMs ?? timeSinceLastBatchMs
+        if rawDt.isFinite && rawDt > 0 {
+            let clamped = min(500.0, max(8.0, rawDt))
+            emaBatchDtMs = 0.75 * emaBatchDtMs + 0.25 * clamped
+        }
+        timeSinceLastBatchMs = 0.0
+
+        if reducedMotion {
+            revealedCharacters = Double(fullText.count)
+        }
+    }
+
+    public mutating func finish() {
+        isFinished = true
+        if let key = activeStreamKey {
+            seenStreamKeys.insert(key)
+        }
+        let total = Double(fullText.count)
+        if reducedMotion || endDrainMs <= 0.0 {
+            revealedCharacters = total
+            drainRemainingMs = 0.0
+        } else if revealedCharacters < total {
+            drainRemainingMs = endDrainMs
+        }
+    }
+
+    @discardableResult
+    public mutating func tick(dtMs: Double) -> String {
+        let dt = dtMs.isFinite ? max(0.0, dtMs) : 0.0
+        timeSinceLastBatchMs += dt
+        let total = Double(fullText.count)
+
+        if reducedMotion {
+            revealedCharacters = total
+            drainRemainingMs = 0.0
+            return fullText
+        }
+
+        if isFinished {
+            if drainRemainingMs > 0.0 && revealedCharacters < total {
+                let step = min(dt, drainRemainingMs)
+                let remaining = max(0.0, total - revealedCharacters)
+                let rate = remaining / drainRemainingMs
+                revealedCharacters = min(total, revealedCharacters + rate * step)
+                drainRemainingMs = max(0.0, drainRemainingMs - step)
+                if drainRemainingMs <= 1e-4 {
+                    revealedCharacters = total
+                    drainRemainingMs = 0.0
+                }
+            } else {
+                revealedCharacters = total
+                drainRemainingMs = 0.0
+            }
+        } else {
+            let backlog = max(0.0, total - revealedCharacters)
+            if backlog > 0.0 && dt > 0.0 {
+                let frameMs = 1000.0 / refreshHz
+                let horizonMs = max(emaBatchDtMs, frameMs)
+                let charsPerMs = max(0.04, backlog / horizonMs)
+                revealedCharacters = min(total, revealedCharacters + charsPerMs * dt)
+            }
+        }
+
+        return visibleText
+    }
+
+    public var visibleText: String {
+        if reducedMotion || (isFinished && drainRemainingMs <= 1e-4) {
+            return fullText
+        }
+        let target = min(fullText.count, max(0, Int(floor(revealedCharacters))))
+        return Self.snapMarkdownSafePrefix(fullText, characterLimit: target)
+    }
+
+    public var needsAnimationFrame: Bool {
+        if reducedMotion { return false }
+        return Int(floor(revealedCharacters)) < fullText.count || (isFinished && drainRemainingMs > 1e-4)
+    }
+
+    /// Snaps a streaming prefix back before incomplete Markdown emphasis (`*`/`**`),
+    /// inline code ticks (`` ` ``), partial code fences (```` ``` ````), or unclosed
+    /// `[label](url` links so half-typed syntax does not flicker mid-stream.
+    public static func snapMarkdownSafePrefix(_ text: String, characterLimit: Int) -> String {
+        guard characterLimit > 0, !text.isEmpty else { return "" }
+        if characterLimit >= text.count { return text }
+
+        let endIdx = text.index(text.startIndex, offsetBy: characterLimit)
+        var slice = String(text[..<endIdx])
+
+        // Avoid snapping inside an already-opened fenced code block.
+        let fenceCount = slice
+            .components(separatedBy: "\n")
+            .filter { $0.trimmingCharacters(in: .whitespaces).hasPrefix("```") }
+            .count
+        if fenceCount % 2 == 1 {
+            // If the very last line is still typing an opener like "```swi" with no newline yet,
+            // hold back that incomplete opener line.
+            if let lastNL = slice.lastIndex(of: "\n") {
+                let tail = slice[slice.index(after: lastNL)...]
+                if tail.trimmingCharacters(in: .whitespaces).hasPrefix("```") {
+                    return String(slice[..<lastNL])
+                }
+            } else if slice.trimmingCharacters(in: .whitespaces).hasPrefix("```") {
+                return ""
+            }
+            return slice
+        }
+
+        for _ in 0..<4 {
+            let before = slice
+            if slice.hasSuffix("**") || slice.hasSuffix("__") {
+                slice = String(slice.dropLast(2))
+            } else if slice.hasSuffix("*") || slice.hasSuffix("`") {
+                slice = String(slice.dropLast(1))
+            }
+            if let openBracket = slice.lastIndex(of: "["),
+               slice[openBracket...].contains("]("),
+               !slice[openBracket...].contains(")") {
+                let cut = (openBracket > slice.startIndex && slice[slice.index(before: openBracket)] == "!")
+                    ? slice.index(before: openBracket)
+                    : openBracket
+                slice = String(slice[..<cut])
+            }
+            if slice == before { break }
+        }
+        return slice
     }
 }
 

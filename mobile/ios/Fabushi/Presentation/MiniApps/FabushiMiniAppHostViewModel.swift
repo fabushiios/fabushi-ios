@@ -20,11 +20,14 @@ public final class FabushiMiniAppHostViewModel {
     public private(set) var activeSession: FabushiMiniAppActiveSession? = nil
     public var isGlobalDharmaPresented: Bool = false
     public var isBrowserSheetPresented: Bool = false
+    public var isOfflineFappStorePresented: Bool = false
 
-    // ToS Gate & Security State
+    // ToS Gate, Deferred Launch & Navigation Error State (`v2.6.1`)
     public var pendingTosPrompt: FabushiMiniAppTosPromptState? = nil
     public private(set) var tosBlockedMessage: String? = nil
     public private(set) var webMcpErrorMessage: String? = nil
+    public private(set) var navigationErrorMessage: String? = nil
+    public private(set) var isAwaitingLaunchContext: Bool = false
     public private(set) var lastMinimizeReason: FabushiMiniAppMinimizeReason? = nil
 
     // D10-12 CreateManagedBotBox Close-Race Guard (`originBoxId`)
@@ -140,9 +143,12 @@ public final class FabushiMiniAppHostViewModel {
         activeSession = nil
         isGlobalDharmaPresented = false
         isBrowserSheetPresented = false
+        isOfflineFappStorePresented = false
         pendingTosPrompt = nil
         tosBlockedMessage = nil
         webMcpErrorMessage = nil
+        navigationErrorMessage = nil
+        isAwaitingLaunchContext = false
         activeCreateBoxId = nil
         isCreateBotSheetPresented = false
         isCreatingManagedBot = false
@@ -320,51 +326,83 @@ public final class FabushiMiniAppHostViewModel {
             resolvedURL = parsed
         }
 
-        // 3. Call server launch context if available (fallback gracefully to local entry when offline/local)
+        // 3. v2.6.1 Deferred Load: await `/launch` BEFORE loading WKWebView so online Mini Apps
+        // never perform a premature load with missing `#tgWebAppData=...` fragment!
         var companionChatId = app.directChatId
-        struct LaunchParams: Encodable, Sendable {
-            let botUsername: String
-            let shortName: String
-            let launchMode: FabushiMiniAppLaunchMode
-            let startParam: String?
-            let customUrl: String?
-            enum CodingKeys: String, CodingKey {
-                case botUsername = "bot_username"
-                case shortName = "short_name"
-                case launchMode = "launch_mode"
-                case startParam = "start_param"
-                case customUrl = "custom_url"
+        var launchContext: FabushiMiniAppLaunchContext? = nil
+        navigationErrorMessage = nil
+
+        let isOfflineFappURI = resolvedURL?.scheme?.lowercased() == FabushiAppSchemeHandler.scheme
+        if !isOfflineFappURI {
+            isAwaitingLaunchContext = true
+            defer { isAwaitingLaunchContext = false }
+
+            struct LaunchParams: Encodable, Sendable {
+                let botUsername: String
+                let shortName: String
+                let launchMode: FabushiMiniAppLaunchMode
+                let startParam: String?
+                let customUrl: String?
+                enum CodingKeys: String, CodingKey {
+                    case botUsername = "bot_username"
+                    case shortName = "short_name"
+                    case launchMode = "launch_mode"
+                    case startParam = "start_param"
+                    case customUrl = "custom_url"
+                }
             }
-        }
-        if let ctx: FabushiMiniAppLaunchContext = try? await coordinator.dispatchFenced(
-            method: FabushiRPCNamespace.miniapp.method("launch"),
-            params: LaunchParams(
-                botUsername: app.botUsername,
-                shortName: app.shortName,
-                launchMode: .fullSize,
-                startParam: startParam,
-                customUrl: resolvedURL?.absoluteString
-            )
-        ), coordinator.accountScopeGeneration == capturedGen {
-            companionChatId = ctx.companionChatId ?? companionChatId
+            if let ctx: FabushiMiniAppLaunchContext = try? await coordinator.dispatchFenced(
+                method: FabushiRPCNamespace.miniapp.method("launch"),
+                params: LaunchParams(
+                    botUsername: app.botUsername,
+                    shortName: app.shortName,
+                    launchMode: .fullSize,
+                    startParam: startParam,
+                    customUrl: resolvedURL?.absoluteString
+                )
+            ), coordinator.accountScopeGeneration == capturedGen {
+                launchContext = ctx
+                companionChatId = ctx.companionChatId ?? companionChatId
+            }
         }
 
         guard coordinator.accountScopeGeneration == capturedGen else { return false }
 
-        // 4. Acquire or reuse in-place pooled Focus-Gated WKWebView
+        let finalLaunchURL = FabushiMiniAppURLResolver.resolveSignedLaunchURL(
+            sanitizedCandidateURL: resolvedURL,
+            launchContext: launchContext,
+            fallbackAppWebURL: app.webUrl
+        )
+
+        // 4. Acquire or reuse in-place pooled Focus-Gated WKWebView and wire navigation error callback
         let pooled = sessionPool.acquireOrCreateSession(
             generation: capturedGen,
             appKey: app.appKey,
             accountId: coordinator.activeAccountId
         )
-        if let resolvedURL {
-            pooled.loadIfNeeded(resolvedURL)
+        let targetAppKey = app.appKey
+        pooled.onNavigationErrorChanged = { [weak self] errorMsg in
+            guard let self else { return }
+            guard self.activeSession?.app.appKey == targetAppKey else { return }
+            self.navigationErrorMessage = errorMsg
+            if let errorMsg, let pip = self.router.activeMiniAppPip, pip.id == targetAppKey {
+                self.router.activeMiniAppPip = MiniAppPipOverlayState(
+                    id: pip.id,
+                    title: pip.title,
+                    botUsername: pip.botUsername,
+                    statusText: errorMsg
+                )
+            }
+            _ = self.updateFocusPolicy(isPresented: self.router.presentedMiniAppId != nil, isHostInputFocused: false)
+        }
+        if let finalLaunchURL {
+            pooled.loadIfNeeded(finalLaunchURL)
         }
 
         let controlMode: FabushiMiniAppControlMode = startMinimized ? .aiControlling : .idle
         let session = FabushiMiniAppActiveSession(
             app: app,
-            resolvedURL: resolvedURL,
+            resolvedURL: finalLaunchURL,
             companionChatId: companionChatId,
             controlMode: controlMode,
             statusText: controlMode.displayTitle(locale: locale),
@@ -534,10 +572,21 @@ public final class FabushiMiniAppHostViewModel {
         }
         activeSession = nil
         pendingTosPrompt = nil
+        navigationErrorMessage = nil
+        isAwaitingLaunchContext = false
         isGlobalDharmaPresented = false
         router.activeMiniAppPip = nil
         router.dismissActiveModalSheet(coordinator: coordinator)
         router.reconcileChatScopedToasts(coordinator: coordinator, isCompact: isCompact)
+    }
+
+    /// Explicitly reloads the active Mini App WebView bypassing local HTTP cache
+    /// (`NSURLRequest.CachePolicy.reloadIgnoringLocalCacheData`), clearing any prior load error.
+    public func reloadActiveSessionIgnoringCache() {
+        navigationErrorMessage = nil
+        guard let pooled = activePooledSession else { return }
+        pooled.reloadIgnoringLocalCache(url: activeSession?.resolvedURL)
+        _ = updateFocusPolicy(isPresented: router.presentedMiniAppId != nil, isHostInputFocused: false)
     }
 
     // MARK: - D12-01 Focus Policy Enforcement
@@ -554,6 +603,9 @@ public final class FabushiMiniAppHostViewModel {
         let hasBlockingModal = pendingTosPrompt != nil
             || isCreateBotSheetPresented
             || isBrowserSheetPresented
+            || isOfflineFappStorePresented
+            || isAwaitingLaunchContext
+            || navigationErrorMessage != nil
             || router.isPasscodeLocked
             || router.isAccountSwitcherPresented
             || router.isCallsSheetPresented

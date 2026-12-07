@@ -112,6 +112,7 @@ public final class FabushiMessagingStore {
     public private(set) var pinnedMessagesByChat: [Int64: [FabushiPinnedMessageRecord]] = [:]
     public private(set) var ptsByChat: [Int64: UInt64] = [:]
     public private(set) var activeBotActivityByChat: [Int64: FabushiBotActivityState] = [:]
+    public private(set) var streamingBotDraftByChat: [Int64: FabushiStreamingBotDraft] = [:]
     public private(set) var typingUsersByChat: [Int64: [Int64: String]] = [:]
     public private(set) var knownBotIds: Set<Int64> = []
     public private(set) var stories: [FabushiStoryItem] = []
@@ -271,6 +272,7 @@ public final class FabushiMessagingStore {
         pinnedMessagesByChat.removeAll()
         ptsByChat.removeAll()
         activeBotActivityByChat.removeAll()
+        streamingBotDraftByChat.removeAll()
         typingUsersByChat.removeAll()
         knownBotIds.removeAll()
         stories.removeAll()
@@ -482,12 +484,28 @@ public final class FabushiMessagingStore {
             return false
 
         case "draftUpdated":
-            if case .draftUpdated(let chatId, _, let payload) = event.kind {
+            if case .draftUpdated(let chatId, let topicId, let payload) = event.kind {
                 if case .null = payload {
-                    applyRemoteDraft(chatId: chatId, draft: nil)
+                    if streamingBotDraftByChat[chatId] != nil && activeBotActivityByChat[chatId]?.isStreamingDraft == true {
+                        streamingBotDraftByChat.removeValue(forKey: chatId)
+                    } else {
+                        applyRemoteDraft(chatId: chatId, draft: nil)
+                    }
                 } else if let data = try? JSONEncoder().encode(payload),
                           let draft = try? JSONDecoder().decode(FabushiDraftRecord.self, from: data) {
-                    applyRemoteDraft(chatId: chatId, draft: draft)
+                    if let existingStream = streamingBotDraftByChat[chatId],
+                       activeBotActivityByChat[chatId]?.isStreamingDraft == true {
+                        var updated = existingStream
+                        updated.draftId = draft.replyToMsgId ?? existingStream.draftId
+                        updated.topicId = topicId ?? draft.topicId ?? existingStream.topicId
+                        if !draft.text.isEmpty {
+                            updated.text = draft.text
+                        }
+                        updated.updatedAtMs = draft.dateMs > 0 ? draft.dateMs : FabushiWireDateParser.nowMs()
+                        streamingBotDraftByChat[chatId] = updated
+                    } else {
+                        applyRemoteDraft(chatId: chatId, draft: draft)
+                    }
                 }
                 return true
             }
@@ -626,8 +644,20 @@ public final class FabushiMessagingStore {
         )
         if activity.isActive {
             activeBotActivityByChat[chatId] = activity
+            if let streamText = activity.streamingDraftText {
+                let existing = streamingBotDraftByChat[chatId]
+                streamingBotDraftByChat[chatId] = FabushiStreamingBotDraft(
+                    chatId: chatId,
+                    botUserId: botUserId,
+                    draftId: existing?.draftId,
+                    topicId: existing?.topicId,
+                    text: streamText,
+                    updatedAtMs: activity.updatedAtMs
+                )
+            }
         } else {
             activeBotActivityByChat.removeValue(forKey: chatId)
+            streamingBotDraftByChat.removeValue(forKey: chatId)
         }
         // Strictly DO NOT flip `chat.isBot = true` or add `chatId` into `knownBotIds`!
         // Only register `botUserId` if it is a positive distinct bot peer, never the group's chatId.
@@ -2421,9 +2451,13 @@ public final class FabushiMessagingStore {
     }
 
     private func applyIncomingMessage(_ message: FabushiMessageRecord) {
-        // `D14-04`: Incoming message clears any lingering `"thinking"` bot activity bubble in that chat!
+        // `D14-04` + v2.6.2: Incoming message clears any lingering `"thinking"` or `"streaming_draft"`
+        // bot activity bubble in that chat!
         if let activity = activeBotActivityByChat[message.chatId], activity.isActive {
             activeBotActivityByChat.removeValue(forKey: message.chatId)
+        }
+        if !message.isOutgoing {
+            streamingBotDraftByChat.removeValue(forKey: message.chatId)
         }
 
         appendOrReplaceMessage(message)

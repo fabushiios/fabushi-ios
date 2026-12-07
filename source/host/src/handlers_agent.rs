@@ -1499,13 +1499,15 @@ pub fn handle_mcp(
             })
         }
         "listGrants" => {
-            let res = host.run_cancellable(req_id, async move {
-                client
-                    .list_mcp_grants_async()
-                    .await
-                    .map_err(HostError::from)
-            })?;
-            to_val(res)
+            crate::v271_http::require_bearer_token(host)?;
+            let raw = crate::v271_http::v271_get_json(host, req_id, "/api/v1/mcp/grants", &[])?;
+            if raw.is_array() {
+                Ok(json!({ "grants": raw }))
+            } else if raw.get("grants").and_then(Value::as_array).is_some() {
+                Ok(raw)
+            } else {
+                Ok(json!({ "grants": [] }))
+            }
         }
         "revokeGrant" => {
             let family_id = req_str(params, "family_id")?.to_string();
@@ -1535,6 +1537,9 @@ pub fn handle_mcp(
                 .unwrap_or(false);
             let resolved = host.tool_dock.lock().resolve(request_id, approved).is_some();
             Ok(json!({ "request_id": request_id, "resolved": resolved, "approved": approved }))
+        }
+        "listAudit" | "listConnectors" | "callConnectorTool" => {
+            crate::handlers_v271_workflows::handle_mcp_v271_extension(host, req_id, action, params)
         }
         _ => Err(HostError::unknown_command(&format!("mcp.{action}"))),
     }

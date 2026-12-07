@@ -331,6 +331,10 @@ public final class FabushiAuthViewModel {
                     ),
                     extractIdentity: { (res: FabushiAuthSessionResponse) in res.identityTuple }
                 )
+                guard serverSwitchGeneration == capturedSwitchGen else { return }
+                if activateTwoFactorChallengeIfPresent(envelope.result) {
+                    return
+                }
 
                 let postLoginMutationEpoch = coordinator.sessionMutationEpoch
                 var bootstrapSessionValid = true
@@ -364,6 +368,10 @@ public final class FabushiAuthViewModel {
                     ),
                     extractIdentity: { (res: FabushiAuthSessionResponse) in res.identityTuple }
                 )
+                guard serverSwitchGeneration == capturedSwitchGen else { return }
+                if activateTwoFactorChallengeIfPresent(envelope.result) {
+                    return
+                }
 
                 let postLoginMutationEpoch = coordinator.sessionMutationEpoch
                 var bootstrapSessionValid = true
@@ -467,6 +475,11 @@ public final class FabushiAuthViewModel {
                     ),
                     extractIdentity: { $0.identityTuple }
                 )
+            }
+
+            guard serverSwitchGeneration == capturedSwitchGen else { return }
+            if activateTwoFactorChallengeIfPresent(envelope.result) {
+                return
             }
 
             let postLoginMutationEpoch = coordinator.sessionMutationEpoch
@@ -600,6 +613,9 @@ public final class FabushiAuthViewModel {
                     extractIdentity: { (res: FabushiAuthSessionResponse) in res.identityTuple }
                 )
                 guard serverSwitchGeneration == capturedSwitchGen else { return }
+                if activateTwoFactorChallengeIfPresent(envelope.result) {
+                    return
+                }
                 completeAuthentication(expectedGeneration: envelope.generation)
 
             case .email:
@@ -643,6 +659,10 @@ public final class FabushiAuthViewModel {
                         ),
                         extractIdentity: { (res: FabushiAuthSessionResponse) in res.identityTuple }
                     )
+                    guard serverSwitchGeneration == capturedSwitchGen else { return }
+                    if activateTwoFactorChallengeIfPresent(envelope.result) {
+                        return
+                    }
                     let postLoginMutationEpoch = coordinator.sessionMutationEpoch
                     var bootstrapSessionValid = true
                     if let identity = envelope.result.identityTuple {
@@ -676,6 +696,9 @@ public final class FabushiAuthViewModel {
                         extractIdentity: { (res: FabushiAuthSessionResponse) in res.identityTuple }
                     )
                     guard serverSwitchGeneration == capturedSwitchGen else { return }
+                    if activateTwoFactorChallengeIfPresent(envelope.result) {
+                        return
+                    }
                     completeAuthentication(expectedGeneration: envelope.generation)
                 }
             }
@@ -870,6 +893,9 @@ public final class FabushiAuthViewModel {
                 extractIdentity: { (res: FabushiAuthSessionResponse) in res.identityTuple }
             )
             guard serverSwitchGeneration == capturedSwitchGen else { return }
+            if activateTwoFactorChallengeIfPresent(envelope.result) {
+                return
+            }
             completeAuthentication(expectedGeneration: envelope.generation)
         } catch let webAuthnError as FabushiWebAuthnError {
             guard serverSwitchGeneration == capturedSwitchGen else { return }
@@ -1017,7 +1043,7 @@ public final class FabushiAuthViewModel {
                 }
             } else {
                 let envelope: FabushiRPCEnvelopeResult<FabushiAuthSessionResponse> = try await coordinator.dispatchAuthTransition(
-                    method: FabushiRPCNamespace.auth.method("twoFactorVerify"),
+                    method: FabushiRPCNamespace.auth.method("verifyTwoFactor"),
                     params: FabushiTwoFactorVerifyRequest(
                         challengeToken: challenge.challengeToken,
                         cloudPassword: twoFactorPasswordText,
@@ -1042,6 +1068,14 @@ public final class FabushiAuthViewModel {
         activeTwoFactorChallenge = nil
         twoFactorPasswordText = ""
         errorMessage = nil
+    }
+
+    private func activateTwoFactorChallengeIfPresent(_ response: FabushiAuthSessionResponse) -> Bool {
+        guard let challenge = response.twoFactorChallenge else { return false }
+        router.endAuthOnboardingHold(isAddAccount: mode == .addAccount)
+        activeTwoFactorChallenge = challenge
+        errorMessage = nil
+        return true
     }
 
     // MARK: - Private Split-Key V2 Vault Bootstrap & Polling Helpers

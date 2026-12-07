@@ -716,6 +716,60 @@ pub fn handle_contacts(
     }
 }
 
+/// Ensures Document, Audio, Photo, Video, and Media captions are preserved in both directions:
+/// when `content` has no caption yet and `fallback_text` is non-empty, populates `content`'s caption;
+/// returns the effective non-empty caption if present.
+pub(crate) fn propagate_media_caption(
+    content: &mut MessageContent,
+    fallback_text: Option<&str>,
+) -> Option<String> {
+    let clean_fallback = fallback_text
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(ToOwned::to_owned);
+    match content {
+        MessageContent::Document { caption, .. }
+        | MessageContent::Audio { caption, .. }
+        | MessageContent::Photo { caption, .. }
+        | MessageContent::Video { caption, .. } => {
+            let existing = caption
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
+            if let Some(cap) = existing {
+                *caption = Some(cap.clone());
+                Some(cap)
+            } else if let Some(fb) = clean_fallback {
+                *caption = Some(fb.clone());
+                Some(fb)
+            } else {
+                *caption = None;
+                None
+            }
+        }
+        MessageContent::Media(item) => {
+            let existing = item
+                .caption
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToOwned::to_owned);
+            if let Some(cap) = existing {
+                item.caption = Some(cap.clone());
+                Some(cap)
+            } else if let Some(fb) = clean_fallback {
+                item.caption = Some(fb.clone());
+                Some(fb)
+            } else {
+                item.caption = None;
+                None
+            }
+        }
+        _ => clean_fallback,
+    }
+}
+
 pub fn handle_messages(
     host: &FabushiAppHost,
     req_id: &str,
@@ -726,11 +780,27 @@ pub fn handle_messages(
     match action {
         "send" | "sendText" => {
             let chat_id = params.get("chat_id").and_then(|v| v.as_i64()).unwrap_or(0);
-            let text = params
+            let raw_text = params
                 .get("text")
                 .and_then(|v| v.as_str())
                 .unwrap_or("")
                 .to_string();
+            let mut parsed_content: Option<MessageContent> = match params.get("content") {
+                Some(val) if !val.is_null() => Some(parse_req(val)?),
+                _ => None,
+            };
+            let explicit_content = parsed_content.is_some();
+            let propagated_caption = parsed_content
+                .as_mut()
+                .and_then(|c| propagate_media_caption(c, Some(&raw_text)));
+            let text = if !raw_text.trim().is_empty() {
+                raw_text
+            } else {
+                propagated_caption.unwrap_or_default()
+            };
+            let content_for_send = parsed_content
+                .clone()
+                .unwrap_or_else(|| MessageContent::plain_text(text.clone()));
             let sender_id = params
                 .get("sender_id")
                 .and_then(|v| v.as_u64())
@@ -809,8 +879,12 @@ pub fn handle_messages(
                 let effective_nonce = client_nonce.unwrap_or_else(|| client.next_client_nonce());
                 let req = RichSendMessageRequest {
                     chat_id,
-                    text: Some(text.clone()),
-                    content: Some(MessageContent::plain_text(text.clone())),
+                    text: if text.is_empty() && explicit_content {
+                        None
+                    } else {
+                        Some(text.clone())
+                    },
+                    content: Some(content_for_send.clone()),
                     entities: Vec::new(),
                     reply_to,
                     quote_text: None,
@@ -884,7 +958,7 @@ pub fn handle_messages(
                     ChatId(chat_id),
                     UserId(sender_id),
                     PeerId::User(UserId(sender_id)),
-                    MessageContent::plain_text(text.clone()),
+                    content_for_send.clone(),
                 );
                 if let Some(n) = client_nonce {
                     msg_item = msg_item.with_client_nonce(n);
@@ -940,7 +1014,7 @@ pub fn handle_messages(
                 Ok(())
             })?;
 
-            let payload = json!({
+            let mut payload = json!({
                 "id": assigned_id,
                 "chat_id": chat_id,
                 "sender_id": sender_id,
@@ -950,11 +1024,24 @@ pub fn handle_messages(
                 "client_nonce": client_nonce,
                 "status": delivery_status,
             });
+            if explicit_content {
+                if let Some(obj) = payload.as_object_mut() {
+                    obj.insert("content".to_string(), to_val(&content_for_send)?);
+                }
+            }
             host.emit_event("newMessage", payload.clone());
             Ok(payload)
         }
         "sendDurable" => {
-            let req: RichSendMessageRequest = parse_req(params)?;
+            let mut req: RichSendMessageRequest = parse_req(params)?;
+            if let Some(ref mut content) = req.content {
+                let propagated = propagate_media_caption(content, req.text.as_deref());
+                if req.text.as_deref().map(str::trim).unwrap_or("").is_empty() {
+                    if let Some(cap) = propagated {
+                        req.text = Some(cap);
+                    }
+                }
+            }
             let resp = host.run_cancellable(req_id, async move {
                 client
                     .send_message_durable(req)

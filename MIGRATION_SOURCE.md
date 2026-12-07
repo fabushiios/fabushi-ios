@@ -10,7 +10,7 @@ Machine authority: `manifests/desktop-main-authority.json`
 - Desktop snapshot root tree: `b3c4d39606b4294f813e1af5339aced359d7d4c4`
 - Desktop tracked inventory at this snapshot: `12,343` blobs (`3,769` `crates/**` across 30 directories = `10` vendored + `11` pending Milestone B mobile crates + `9` excluded desktop/server/CLI/WASM/retired crates; `7,713` `inherited/**`; `861` root/docs/scripts/sdk/tests/vendor), `0` gitlinks
 - Target repository: `fabushiios/fabushi-ios` (historical redirects: `fabushi-ios/fabushi-ios`, `bhrumom/fabushi-ios`)
-- Target Milestone A release: `Fabushi iOS v2.0.0` (`MARKETING_VERSION: 2.0.0`, `CURRENT_PROJECT_VERSION: 35`); Milestone B/C targets `v2.7.1` (`CURRENT_PROJECT_VERSION: 36`)
+- Target Milestone B release: `Fabushi iOS v2.7.1` (`MARKETING_VERSION: 2.7.1`, `CURRENT_PROJECT_VERSION: 36`, advancing from Milestone A `2.0.0` build `35`); Milestone C targets full vendored crate migration and `IOS-MAIN-AC-01..21` closure
 
 Never parse this Markdown for an authoritative SHA. Each migration/validation/acceptance cycle reads the JSON machine lock (`manifests/desktop-main-authority.json`) and strictly verifies the exact pinned upstream commit SHA, root tree SHA, non-truncated tracked inventory, and SHA-256 tree digests (in `fixed-baseline` mode, advancing upstream `main` commits are logged informatively without invalidating the user-locked `v2.7.1` baseline).
 

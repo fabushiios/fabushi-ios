@@ -30,6 +30,13 @@ public struct FabushiMiniAppFloatingPipView: View {
         self.sessionPool = sessionPool
     }
 
+    private var pooledSession: FabushiMiniAppSessionPool.PooledSession? {
+        sessionPool.existingSession(
+            generation: coordinator.accountScopeGeneration,
+            appKey: pip.id
+        )
+    }
+
     public var body: some View {
         HStack(spacing: 10) {
             Button {
@@ -37,15 +44,28 @@ public struct FabushiMiniAppFloatingPipView: View {
                 router.presentedMiniAppId = pip.id
             } label: {
                 HStack(spacing: 8) {
-                    Image(systemName: "app.badge.fill")
-                        .fabushiFont(.subheadline)
-                        .foregroundStyle(theme.accentColor)
+                    Image(
+                        systemName: pooledSession?.lastNavigationError != nil
+                            ? "exclamationmark.triangle.fill"
+                            : "app.badge.fill"
+                    )
+                    .fabushiFont(.subheadline)
+                    .foregroundStyle(
+                        pooledSession?.lastNavigationError != nil
+                            ? theme.warningColor
+                            : theme.accentColor
+                    )
                     VStack(alignment: .leading, spacing: 2) {
                         Text(pip.title)
                             .fabushiFont(.caption)
                             .foregroundStyle(theme.textPrimary)
                             .lineLimit(1)
-                        if let statusText = pip.statusText, !statusText.isEmpty {
+                        if let navErr = pooledSession?.lastNavigationError, !navErr.isEmpty {
+                            Text(navErr)
+                                .fabushiFont(.caption2)
+                                .foregroundStyle(theme.destructiveColor)
+                                .lineLimit(1)
+                        } else if let statusText = pip.statusText, !statusText.isEmpty {
                             Text(statusText)
                                 .fabushiFont(.caption2)
                                 .foregroundStyle(theme.textSecondary)
@@ -56,6 +76,19 @@ public struct FabushiMiniAppFloatingPipView: View {
             }
             .fabushiMinimumTouchTarget()
             .accessibilityLabel("\(FabushiPlatformStrings.text(.miniAppRestorePiP, locale: locale)): \(pip.title)")
+
+            if let pooled = pooledSession, pooled.lastNavigationError != nil {
+                Button {
+                    pooled.reloadIgnoringLocalCache()
+                } label: {
+                    Image(systemName: "arrow.clockwise.circle.fill")
+                        .fabushiFont(.subheadline)
+                        .foregroundStyle(theme.accentColor)
+                }
+                .fabushiMinimumTouchTarget()
+                .accessibilityLabel(FabushiPlatformStrings.text(.retry, locale: locale))
+                .accessibilityIdentifier("fabushi.v271.miniapp.pipReloadButton")
+            }
 
             Button {
                 sessionPool.teardownSession(

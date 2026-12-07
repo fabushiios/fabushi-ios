@@ -85,8 +85,40 @@ public enum FabushiMcpOfficialCatalog: Sendable {
         FabushiMcpOfficialToolSpec(name: "miniapp_list", scope: "miniapp:control"),
     ]
 
+    /// Additive v2.7.1 Connector Gateway OAuth 2.1 scopes (`official_mcp.rs` + `mcp_oauth.rs`).
+    public static let connectorScopes: [String] = [
+        "connectors:read",
+        "connectors:use",
+    ]
+
+    /// Full v2.7.1 16-scope OAuth 2.1 catalog (14 core + `connectors:read`, `connectors:use`).
+    public static let v271SupportedScopes: [String] = supportedScopes + connectorScopes
+
+    /// Additive v2.7.1 Connector Gateway meta-tools (`official_mcp.rs:L2198-L2271`).
+    public static let connectorMetaTools: [FabushiMcpOfficialToolSpec] = [
+        FabushiMcpOfficialToolSpec(name: "list_connectors", scope: "connectors:read"),
+        FabushiMcpOfficialToolSpec(name: "call_connector_tool", scope: "connectors:use"),
+    ]
+
+    /// Complete 33 Official MCP tools shipped in `v2.7.1` (31 core + 2 connector gateway meta-tools).
+    public static let v271OfficialTools: [FabushiMcpOfficialToolSpec] = officialTools + connectorMetaTools
+
+    /// Canonical MCP resources exposed on `/mcp` in `v2.7.1`.
+    public static let supportedResources: [String] = [
+        "fabushi://devices",
+        "fabushi://sessions",
+        "fabushi://dialogs",
+        "fabushi://connectors",
+    ]
+
     public static func requiredScope(for toolName: String) -> String? {
-        officialTools.first(where: { $0.name == toolName })?.scope
+        if let match = v271OfficialTools.first(where: { $0.name == toolName })?.scope {
+            return match
+        }
+        if toolName.contains("__") {
+            return "connectors:use"
+        }
+        return nil
     }
 }
 
@@ -253,6 +285,7 @@ public struct FabushiMcpOAuthGrantDTO: Codable, Sendable, Equatable, Identifiabl
     public let clientName: String
     public let scopes: [String]
     public let allowedNodeIds: [String]
+    public let allowedConnectorIds: [String]
     public let createdAtMs: Int64
     public let lastUsedMs: Int64?
     public let expiresAtMs: Int64
@@ -263,15 +296,42 @@ public struct FabushiMcpOAuthGrantDTO: Codable, Sendable, Equatable, Identifiabl
         allowedNodeIds.isEmpty || allowedNodeIds.contains("*")
     }
 
+    public var allowsAllConnectors: Bool {
+        allowedConnectorIds.isEmpty || allowedConnectorIds.contains("*")
+    }
+
     public enum CodingKeys: String, CodingKey {
         case familyId = "family_id"
         case clientId = "client_id"
         case clientName = "client_name"
         case scopes
         case allowedNodeIds = "allowed_node_ids"
+        case allowedConnectorIds = "allowed_connector_ids"
         case createdAtMs = "created_at_ms"
         case lastUsedMs = "last_used_ms"
         case expiresAtMs = "expires_at_ms"
+    }
+
+    public init(
+        familyId: String,
+        clientId: String,
+        clientName: String,
+        scopes: [String],
+        allowedNodeIds: [String] = [],
+        allowedConnectorIds: [String] = [],
+        createdAtMs: Int64 = 0,
+        lastUsedMs: Int64? = nil,
+        expiresAtMs: Int64 = 0
+    ) {
+        self.familyId = familyId
+        self.clientId = clientId
+        self.clientName = clientName
+        self.scopes = scopes
+        self.allowedNodeIds = allowedNodeIds
+        self.allowedConnectorIds = allowedConnectorIds
+        self.createdAtMs = createdAtMs
+        self.lastUsedMs = lastUsedMs
+        self.expiresAtMs = expiresAtMs
     }
 
     public init(from decoder: Decoder) throws {
@@ -281,11 +341,14 @@ public struct FabushiMcpOAuthGrantDTO: Codable, Sendable, Equatable, Identifiabl
         self.clientName = (try? c.decodeIfPresent(String.self, forKey: .clientName)) ?? clientId
         self.scopes = (try? c.decodeIfPresent([String].self, forKey: .scopes)) ?? []
         self.allowedNodeIds = (try? c.decodeIfPresent([String].self, forKey: .allowedNodeIds)) ?? []
+        self.allowedConnectorIds = (try? c.decodeIfPresent([String].self, forKey: .allowedConnectorIds)) ?? []
         self.createdAtMs = (try? c.decodeIfPresent(Int64.self, forKey: .createdAtMs)) ?? 0
         self.lastUsedMs = try? c.decodeIfPresent(Int64.self, forKey: .lastUsedMs)
         self.expiresAtMs = (try? c.decodeIfPresent(Int64.self, forKey: .expiresAtMs)) ?? 0
     }
 }
+
+public typealias McpOAuthGrantSummary = FabushiMcpOAuthGrantDTO
 
 public struct FabushiMcpOAuthGrantsResponse: Codable, Sendable, Equatable {
     public let grants: [FabushiMcpOAuthGrantDTO]
@@ -522,3 +585,325 @@ public struct FabushiMcpToolAuditRecordDTO: Codable, Sendable, Equatable, Identi
         self.source = (try? c.decodeIfPresent(FabushiMcpAuditRecordSource.self, forKey: .source)) ?? .serverMcpAudit
     }
 }
+
+// MARK: - v2.7.1 Official MCP Audit Envelope & Connectors Gateway DTOs (`official_mcp_connectors.rs`)
+
+public struct FabushiMcpAuditListResponse: Codable, Sendable, Equatable {
+    public let entries: [FabushiMcpToolAuditRecordDTO]
+    public let total: Int
+
+    public init(entries: [FabushiMcpToolAuditRecordDTO], total: Int? = nil) {
+        self.entries = entries
+        self.total = total ?? entries.count
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedEntries = (try? c.decodeIfPresent([FabushiMcpToolAuditRecordDTO].self, forKey: .entries)) ?? []
+        self.entries = decodedEntries
+        self.total = (try? c.decodeIfPresent(Int.self, forKey: .total)) ?? decodedEntries.count
+    }
+}
+
+public struct FabushiMcpConnectorToolDTO: Codable, Sendable, Equatable, Identifiable {
+    public let name: String
+    public let upstreamName: String
+    public let description: String
+    public let inputSchema: FabushiJSONValue?
+
+    public var id: String { name }
+
+    public enum CodingKeys: String, CodingKey {
+        case name
+        case upstreamName = "upstream_name"
+        case description
+        case inputSchema = "inputSchema"
+        case inputSchemaSnake = "input_schema"
+    }
+
+    public init(
+        name: String,
+        upstreamName: String? = nil,
+        description: String = "",
+        inputSchema: FabushiJSONValue? = nil
+    ) {
+        self.name = name
+        self.upstreamName = upstreamName ?? name
+        self.description = description
+        self.inputSchema = inputSchema
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedName = try c.decode(String.self, forKey: .name)
+        self.name = decodedName
+        self.upstreamName = (try? c.decodeIfPresent(String.self, forKey: .upstreamName)) ?? decodedName
+        self.description = (try? c.decodeIfPresent(String.self, forKey: .description)) ?? ""
+        self.inputSchema = (try? c.decodeIfPresent(FabushiJSONValue.self, forKey: .inputSchema))
+            ?? (try? c.decodeIfPresent(FabushiJSONValue.self, forKey: .inputSchemaSnake))
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(name, forKey: .name)
+        try c.encode(upstreamName, forKey: .upstreamName)
+        try c.encode(description, forKey: .description)
+        try c.encodeIfPresent(inputSchema, forKey: .inputSchema)
+    }
+}
+
+public struct FabushiMcpConnectorDTO: Codable, Sendable, Equatable, Identifiable {
+    public let appId: String
+    public let slug: String
+    public let name: String
+    public let kind: String
+    public let status: String
+    public let healthState: String
+    public let requiresReauth: Bool
+    public let recoveryHint: String?
+    public let lastError: String?
+    public let accountLabel: String?
+    public let transport: String
+    public let remoteExecutable: Bool
+    public let toolCount: Int
+    public let tools: [FabushiMcpConnectorToolDTO]
+
+    public var id: String { appId }
+
+    public var isHealthy: Bool {
+        healthState.lowercased() == "healthy" && status.lowercased() == "connected"
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case appId = "app_id"
+        case slug
+        case name
+        case kind
+        case status
+        case healthState = "health_state"
+        case requiresReauth = "requires_reauth"
+        case recoveryHint = "recovery_hint"
+        case lastError = "last_error"
+        case accountLabel = "account_label"
+        case transport
+        case remoteExecutable = "remote_executable"
+        case toolCount = "tool_count"
+        case tools
+    }
+
+    public init(
+        appId: String,
+        slug: String,
+        name: String,
+        kind: String = "connector",
+        status: String = "connected",
+        healthState: String = "healthy",
+        requiresReauth: Bool = false,
+        recoveryHint: String? = nil,
+        lastError: String? = nil,
+        accountLabel: String? = nil,
+        transport: String = "http",
+        remoteExecutable: Bool = true,
+        toolCount: Int? = nil,
+        tools: [FabushiMcpConnectorToolDTO] = []
+    ) {
+        self.appId = appId
+        self.slug = slug
+        self.name = name
+        self.kind = kind
+        self.status = status
+        self.healthState = healthState
+        self.requiresReauth = requiresReauth
+        self.recoveryHint = recoveryHint
+        self.lastError = lastError
+        self.accountLabel = accountLabel
+        self.transport = transport
+        self.remoteExecutable = remoteExecutable
+        self.toolCount = toolCount ?? tools.count
+        self.tools = tools
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let resolvedAppId = (try? c.decodeIfPresent(String.self, forKey: .appId)) ?? ""
+        let resolvedSlug = (try? c.decodeIfPresent(String.self, forKey: .slug)) ?? resolvedAppId
+        let decodedTools = (try? c.decodeIfPresent([FabushiMcpConnectorToolDTO].self, forKey: .tools)) ?? []
+        self.appId = resolvedAppId
+        self.slug = resolvedSlug
+        self.name = (try? c.decodeIfPresent(String.self, forKey: .name)) ?? resolvedSlug
+        self.kind = (try? c.decodeIfPresent(String.self, forKey: .kind)) ?? "connector"
+        self.status = (try? c.decodeIfPresent(String.self, forKey: .status)) ?? "connected"
+        self.healthState = (try? c.decodeIfPresent(String.self, forKey: .healthState)) ?? "healthy"
+        self.requiresReauth = (try? c.decodeIfPresent(Bool.self, forKey: .requiresReauth)) ?? false
+        self.recoveryHint = try? c.decodeIfPresent(String.self, forKey: .recoveryHint)
+        self.lastError = try? c.decodeIfPresent(String.self, forKey: .lastError)
+        self.accountLabel = try? c.decodeIfPresent(String.self, forKey: .accountLabel)
+        self.transport = (try? c.decodeIfPresent(String.self, forKey: .transport)) ?? "http"
+        self.remoteExecutable = (try? c.decodeIfPresent(Bool.self, forKey: .remoteExecutable)) ?? true
+        self.tools = decodedTools
+        self.toolCount = (try? c.decodeIfPresent(Int.self, forKey: .toolCount)) ?? decodedTools.count
+    }
+}
+
+public struct FabushiMcpConnectorsInventoryResponse: Codable, Sendable, Equatable {
+    public let connectors: [FabushiMcpConnectorDTO]
+    public let total: Int
+    public let connectedRemoteCount: Int
+    public let exposedToolCount: Int
+
+    public enum CodingKeys: String, CodingKey {
+        case connectors
+        case total
+        case connectedRemoteCount = "connected_remote_count"
+        case exposedToolCount = "exposed_tool_count"
+    }
+
+    public init(
+        connectors: [FabushiMcpConnectorDTO],
+        total: Int? = nil,
+        connectedRemoteCount: Int? = nil,
+        exposedToolCount: Int? = nil
+    ) {
+        self.connectors = connectors
+        self.total = total ?? connectors.count
+        self.connectedRemoteCount = connectedRemoteCount ?? connectors.filter { $0.remoteExecutable && $0.status.lowercased() == "connected" }.count
+        self.exposedToolCount = exposedToolCount ?? connectors.reduce(0) { $0 + $1.toolCount }
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        let decodedConnectors = (try? c.decodeIfPresent([FabushiMcpConnectorDTO].self, forKey: .connectors)) ?? []
+        let defaultConnected = decodedConnectors.filter { $0.remoteExecutable && $0.status.lowercased() == "connected" }.count
+        let defaultTools = decodedConnectors.reduce(0) { $0 + $1.toolCount }
+        self.connectors = decodedConnectors
+        self.total = (try? c.decodeIfPresent(Int.self, forKey: .total)) ?? decodedConnectors.count
+        self.connectedRemoteCount = (try? c.decodeIfPresent(Int.self, forKey: .connectedRemoteCount)) ?? defaultConnected
+        self.exposedToolCount = (try? c.decodeIfPresent(Int.self, forKey: .exposedToolCount)) ?? defaultTools
+    }
+}
+
+public struct FabushiMcpCallConnectorToolRequest: Encodable, Sendable, Equatable {
+    public let connector: String
+    public let toolName: String
+    public let arguments: FabushiJSONValue
+
+    public enum CodingKeys: String, CodingKey {
+        case connector
+        case toolName = "tool_name"
+        case arguments
+    }
+
+    public init(connector: String, toolName: String, arguments: FabushiJSONValue = .object([:])) {
+        self.connector = connector
+        self.toolName = toolName
+        self.arguments = arguments
+    }
+}
+
+public struct FabushiMcpConnectorToolCallResultDTO: Codable, Sendable, Equatable {
+    public let connector: String?
+    public let toolName: String?
+    public let isError: Bool
+    public let content: [FabushiJSONValue]
+    public let structuredContent: FabushiJSONValue?
+
+    public var textPreview: String {
+        for item in content {
+            if let text = item["text"]?.stringValue, !text.isEmpty {
+                return text
+            }
+        }
+        if let structured = structuredContent {
+            return structured.toJSONString()
+        }
+        return isError ? "Tool returned an error." : "OK"
+    }
+
+    public enum CodingKeys: String, CodingKey {
+        case connector
+        case toolName = "tool_name"
+        case isError
+        case content
+        case structuredContent
+    }
+
+    public init(
+        connector: String? = nil,
+        toolName: String? = nil,
+        isError: Bool = false,
+        content: [FabushiJSONValue] = [],
+        structuredContent: FabushiJSONValue? = nil
+    ) {
+        self.connector = connector
+        self.toolName = toolName
+        self.isError = isError
+        self.content = content
+        self.structuredContent = structuredContent
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.connector = try? c.decodeIfPresent(String.self, forKey: .connector)
+        self.toolName = try? c.decodeIfPresent(String.self, forKey: .toolName)
+        self.isError = (try? c.decodeIfPresent(Bool.self, forKey: .isError)) ?? false
+        self.content = (try? c.decodeIfPresent([FabushiJSONValue].self, forKey: .content)) ?? []
+        self.structuredContent = try? c.decodeIfPresent(FabushiJSONValue.self, forKey: .structuredContent)
+    }
+}
+
+public enum FabushiMcpConsoleSectionFilter: String, CaseIterable, Sendable, Equatable, Identifiable {
+    case all
+    case connectors
+    case audit
+
+    public var id: String { rawValue }
+
+    public func title(locale: FabushiLocale) -> String {
+        switch self {
+        case .all: return locale == .zhHans ? "全部控制台" : "All"
+        case .connectors: return locale == .zhHans ? "连接器网关" : "Connectors"
+        case .audit: return locale == .zhHans ? "工具审计" : "Audit"
+        }
+    }
+}
+
+public enum FabushiMcpV271Strings: Sendable {
+    public static func text(_ key: String, locale: FabushiLocale) -> String {
+        let zh = (locale == .zhHans)
+        switch key {
+        case "connectors.sectionTitle":
+            return zh ? "连接器网关 (/mcp)" : "Connectors Gateway (/mcp)"
+        case "connectors.emptyTitle":
+            return zh ? "暂无已连接云端连接器" : "No Cloud Connectors"
+        case "connectors.emptyDesc":
+            return zh
+                ? "在法布施应用市场连接 GitHub、Slack、Linear 等远程连接器后，可通过统一 /mcp 网关调用其工具。"
+                : "Connect cloud Device & Marketplace connectors to invoke their tools through the unified /mcp gateway."
+        case "connectors.allAllowed":
+            return zh ? "全部连接器" : "All Connectors"
+        case "connectors.invokeButton":
+            return zh ? "调用工具" : "Invoke Tool"
+        case "connectors.invokeSheetTitle":
+            return zh ? "调用连接器工具" : "Invoke Connector Tool"
+        case "connectors.argsPlaceholder":
+            return zh ? "JSON 参数对象（如 {}）" : "JSON arguments object (e.g. {})"
+        case "connectors.runAction":
+            return zh ? "执行调用" : "Run Tool"
+        case "connectors.resultSection":
+            return zh ? "调用结果" : "Tool Result"
+        case "connectors.reauthRequired":
+            return zh ? "需要重新授权" : "Re-auth Required"
+        case "connectors.resourcesTitle":
+            return zh ? "官方 MCP 资源" : "Official MCP Resources"
+        case "audit.liveSyncBadge":
+            return zh ? "实时服务端审计已同步" : "Live Server Audit Synced"
+        case "audit.legacyServerNotice":
+            return zh
+                ? "当前服务器未提供 /api/v1/mcp/audit 端点，正在如实展示本地审批账本记录。"
+                : "Connected server does not expose /api/v1/mcp/audit yet; displaying real local approval ledger entries."
+        default:
+            return key
+        }
+    }
+}
+

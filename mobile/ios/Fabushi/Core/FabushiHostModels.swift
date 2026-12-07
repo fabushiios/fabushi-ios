@@ -41,7 +41,7 @@ public struct FabushiHostConfig: Codable, Sendable, Equatable {
     }
 }
 
-// MARK: - Wired 33 Rust JSON-RPC Namespaces
+// MARK: - Wired 42 Rust JSON-RPC Namespaces (33 Core + 8 v2.7.1 + imV2)
 
 public enum FabushiRPCNamespace: String, CaseIterable, Sendable, Hashable {
     case auth
@@ -77,6 +77,15 @@ public enum FabushiRPCNamespace: String, CaseIterable, Sendable, Hashable {
     case push
     case actions
     case generation
+    case fapp
+    case billing
+    case integrations
+    case credentials
+    case workflows
+    case community
+    case catalog
+    case creations
+    case imV2
 
     public func method(_ action: String) -> String {
         "\(rawValue).\(action)"
@@ -674,6 +683,10 @@ public enum ShellRoute: Sendable, Equatable, Hashable {
     case miniApp(id: String?)
     case browser(url: String?)
     case settings(section: String?)
+    case workflows(workflowId: String? = nil)
+    case community(tab: String? = nil, postId: String? = nil)
+    case contentHub(category: String? = nil, itemId: String? = nil)
+    case billing(section: String? = nil)
 }
 
 // MARK: - Canonical @MainActor @Observable Domain Store Anchors (PROJECT.md Contract #2)

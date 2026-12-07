@@ -523,7 +523,13 @@ public struct FabushiConversationStageView: View {
     }
 
     private func stageStatusSubtitle(chatId: Int64) -> String? {
+        if store.streamingBotDraftByChat[chatId] != nil {
+            return theme.messagingString(.botRespondingIndicator)
+        }
         if shouldShowBotActivityBubble, let activity = store.activeBotActivityByChat[chatId] {
+            if activity.isStreamingDraft {
+                return theme.messagingString(.botRespondingIndicator)
+            }
             if let detail = activity.detail, !detail.isEmpty {
                 return detail
             }
@@ -779,8 +785,13 @@ public struct FabushiConversationStageView: View {
                                 )
                             }
 
-                            // `D14-04`: Bot Thinking Bubble in BOTH 1:1 Bot DMs AND Group Chats!
-                            if shouldShowBotActivityBubble, let activity = store.activeBotActivityByChat[chatId] {
+                            // `D14-04` + v2.6.2: Live Streaming Bot Draft (`LineReveal`) or Thinking Bubble!
+                            if let streamingDraft = store.streamingBotDraftByChat[chatId],
+                               !streamingDraft.text.isEmpty,
+                               store.canDisplayBotActivity(for: chatId) {
+                                FabushiStreamingBotDraftBubbleView(draft: streamingDraft)
+                                    .id("fabushi-streaming-bot-draft-\(chatId)")
+                            } else if shouldShowBotActivityBubble, let activity = store.activeBotActivityByChat[chatId] {
                                 FabushiAgentThinkingBubbleView(activity: activity)
                             }
 
@@ -802,6 +813,11 @@ public struct FabushiConversationStageView: View {
                     }
                     .onChange(of: stageMessages.last?.messageId) { _, _ in
                         if !isJumpToBottomVisible {
+                            proxy.scrollTo("fabushi-transcript-bottom-anchor", anchor: .bottom)
+                        }
+                    }
+                    .onChange(of: store.streamingBotDraftByChat[chatId]?.text.count ?? 0) { _, count in
+                        if count > 0 && !isJumpToBottomVisible {
                             proxy.scrollTo("fabushi-transcript-bottom-anchor", anchor: .bottom)
                         }
                     }

@@ -109,8 +109,6 @@ jobs:
           set -euo pipefail
           missing=()
           for name in \
-            IOS_CERTIFICATE_P12_BASE64 \
-            IOS_CERTIFICATE_PASSWORD \
             IOS_PROVISIONING_PROFILE_BASE64 \
             APP_STORE_CONNECT_API_KEY_ID \
             APP_STORE_CONNECT_API_ISSUER_ID \
@@ -118,6 +116,11 @@ jobs:
           do
             if [ -z "${!name:-}" ]; then missing+=("$name"); fi
           done
+          if [ -n "${IOS_BROADCAST_PROVISIONING_PROFILE_BASE64:-}" ]; then
+            for name in IOS_CERTIFICATE_P12_BASE64 IOS_CERTIFICATE_PASSWORD; do
+              if [ -z "${!name:-}" ]; then missing+=("$name"); fi
+            done
+          fi
           if [ "${#missing[@]}" -ne 0 ]; then
             printf 'Missing iOS Store configuration: %s\n' "${missing[*]}" >&2
             exit 2
@@ -156,18 +159,67 @@ jobs:
           keychain="$RUNNER_TEMP/fabushi-ios-signing.keychain-db"
           api_key_path="$RUNNER_TEMP/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8"
 
-          printf '%s' "$IOS_CERTIFICATE_P12_BASE64" | base64 --decode > "$cert"
-          printf '%s' "$IOS_PROVISIONING_PROFILE_BASE64" | base64 --decode > "$profile"
-          printf '%s' "$APP_STORE_CONNECT_API_KEY_BASE64" | base64 --decode > "$api_key_path"
-          chmod 600 "$api_key_path"
+          if [ -n "${IOS_BROADCAST_PROVISIONING_PROFILE_BASE64:-}" ]; then
+            signing_mode="manual-dual"
+          else
+            signing_mode="automatic-asc-api"
+          fi
 
-          security create-keychain -p "$KEYCHAIN_PASSWORD" "$keychain"
-          security set-keychain-settings -lut 21600 "$keychain"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$keychain"
-          security import "$cert" -P "$IOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$keychain"
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$keychain" >/dev/null
-          security list-keychains -d user -s "$keychain" login.keychain-db
-          security default-keychain -s "$keychain"
+          import_p12_with_fallback() {
+            local p12_in="$1"
+            local target_kc="$2"
+            if security import "$p12_in" -P "$IOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$target_kc"; then
+              return 0
+            fi
+            echo "WARN: Direct macOS security import of .p12 failed; attempting OpenSSL PKCS#12 re-wrap fallback."
+            local ossl_bin=""
+            for cand in /opt/homebrew/opt/openssl@3/bin/openssl /usr/local/opt/openssl@3/bin/openssl "$(command -v openssl || true)"; do
+              if [ -n "$cand" ] && [ -x "$cand" ]; then
+                ossl_bin="$cand"
+                break
+              fi
+            done
+            if [ -z "$ossl_bin" ]; then
+              echo "WARN: No openssl binary available for PKCS#12 re-wrap fallback."
+              return 1
+            fi
+            local tmp_pem="$RUNNER_TEMP/ios-distribution-rewrap.pem"
+            local tmp_p12="$RUNNER_TEMP/ios-distribution-rewrap.p12"
+            rm -f "$tmp_pem" "$tmp_p12"
+            local unpacked=0
+            if "$ossl_bin" pkcs12 -legacy -in "$p12_in" -nodes -passin env:IOS_CERTIFICATE_PASSWORD -out "$tmp_pem" >/dev/null 2>&1; then
+              unpacked=1
+            elif "$ossl_bin" pkcs12 -in "$p12_in" -nodes -passin env:IOS_CERTIFICATE_PASSWORD -out "$tmp_pem" >/dev/null 2>&1; then
+              unpacked=1
+            fi
+            if [ "$unpacked" -eq 1 ] && [ -s "$tmp_pem" ]; then
+              chmod 600 "$tmp_pem"
+              local rewrapped=0
+              if "$ossl_bin" pkcs12 -export -legacy -in "$tmp_pem" -passout env:IOS_CERTIFICATE_PASSWORD -out "$tmp_p12" >/dev/null 2>&1; then
+                rewrapped=1
+              elif "$ossl_bin" pkcs12 -export -certpbe PBE-SHA1-3DES -keypbe PBE-SHA1-3DES -macalg sha1 -in "$tmp_pem" -passout env:IOS_CERTIFICATE_PASSWORD -out "$tmp_p12" >/dev/null 2>&1; then
+                rewrapped=1
+              elif "$ossl_bin" pkcs12 -export -in "$tmp_pem" -passout env:IOS_CERTIFICATE_PASSWORD -out "$tmp_p12" >/dev/null 2>&1; then
+                rewrapped=1
+              fi
+              rm -f "$tmp_pem"
+              if [ "$rewrapped" -eq 1 ] && [ -s "$tmp_p12" ]; then
+                chmod 600 "$tmp_p12"
+                if security import "$tmp_p12" -P "$IOS_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$target_kc"; then
+                  rm -f "$tmp_p12"
+                  echo "INFO: .p12 imported successfully via OpenSSL PKCS#12 re-wrap fallback."
+                  return 0
+                fi
+              fi
+            fi
+            rm -f "$tmp_pem" "$tmp_p12"
+            return 1
+          }
+
+          # 1. Decode provisioning profile & extract IOS_TEAM_ID FIRST (decoupled from .p12 import)
+          printf '%s' "$IOS_PROVISIONING_PROFILE_BASE64" | tr -d '[:space:]' | base64 --decode > "$profile"
+          printf '%s' "$APP_STORE_CONNECT_API_KEY_BASE64" | tr -d '[:space:]' | base64 --decode > "$api_key_path"
+          chmod 600 "$api_key_path"
 
           security cms -D -i "$profile" > "$profile_plist"
           profile_uuid="$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$profile_plist")"
@@ -182,15 +234,43 @@ jobs:
           mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
           cp "$profile" "$HOME/Library/MobileDevice/Provisioning Profiles/$profile_uuid.mobileprovision"
 
-          signing_identity="$(security find-identity -v -p codesigning "$keychain" | awk -F '"' '/Apple Distribution|iPhone Distribution/ {print $2; exit}')"
-          test -n "$signing_identity"
+          # 2. Provision unlocked ephemeral keychain
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$keychain"
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          security default-keychain -s "$keychain"
 
-          signing_mode="automatic-asc-api"
+          # 3. Import .p12 (mandatory in Mode A manual-dual; best-effort in Mode B automatic-asc-api)
+          signing_identity=""
+          if [ -n "${IOS_CERTIFICATE_P12_BASE64:-}" ] && [ -n "${IOS_CERTIFICATE_PASSWORD:-}" ]; then
+            if printf '%s' "$IOS_CERTIFICATE_P12_BASE64" | tr -d '[:space:]' | base64 --decode > "$cert"; then
+              if import_p12_with_fallback "$cert" "$keychain"; then
+                security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KEYCHAIN_PASSWORD" "$keychain" >/dev/null
+                signing_identity="$(security find-identity -v -p codesigning "$keychain" | awk -F '"' '/Apple Distribution|iPhone Distribution/ {print $2; exit}')"
+              elif [ "$signing_mode" = "manual-dual" ]; then
+                echo "ERROR: .p12 import failed in Mode A (manual-dual)." >&2
+                exit 2
+              else
+                echo "WARN: Best-effort .p12 import failed in Mode B (automatic-asc-api); proceeding with Xcode Cloud Automatic Signing via App Store Connect API Key."
+              fi
+            elif [ "$signing_mode" = "manual-dual" ]; then
+              echo "ERROR: Failed to base64-decode IOS_CERTIFICATE_P12_BASE64 in Mode A." >&2
+              exit 2
+            else
+              echo "WARN: Failed to base64-decode IOS_CERTIFICATE_P12_BASE64 in Mode B; proceeding with Xcode Cloud Automatic Signing."
+            fi
+          fi
+
           broadcast_profile_name=""
-          if [ -n "${IOS_BROADCAST_PROVISIONING_PROFILE_BASE64:-}" ]; then
+          if [ "$signing_mode" = "manual-dual" ]; then
+            if [ -z "$signing_identity" ]; then
+              echo "ERROR: No Apple/iPhone Distribution signing identity found in keychain for Mode A (manual-dual)." >&2
+              exit 2
+            fi
             b_profile="$RUNNER_TEMP/FabushiBroadcastUpload.mobileprovision"
             b_plist="$RUNNER_TEMP/FabushiBroadcastUpload-profile.plist"
-            printf '%s' "$IOS_BROADCAST_PROVISIONING_PROFILE_BASE64" | base64 --decode > "$b_profile"
+            printf '%s' "$IOS_BROADCAST_PROVISIONING_PROFILE_BASE64" | tr -d '[:space:]' | base64 --decode > "$b_profile"
             security cms -D -i "$b_profile" > "$b_plist"
             b_uuid="$(/usr/libexec/PlistBuddy -c 'Print :UUID' "$b_plist")"
             broadcast_profile_name="$(/usr/libexec/PlistBuddy -c 'Print :Name' "$b_plist")"
@@ -201,7 +281,6 @@ jobs:
               exit 2
             fi
             cp "$b_profile" "$HOME/Library/MobileDevice/Provisioning Profiles/$b_uuid.mobileprovision"
-            signing_mode="manual-dual"
             echo "Signing mode: Mode A (manual-dual profiles for $IOS_BUNDLE_ID + $IOS_BROADCAST_BUNDLE_ID)."
           else
             echo "Signing mode: Mode B (automatic-asc-api via App Store Connect API Key for $IOS_BUNDLE_ID + $IOS_BROADCAST_BUNDLE_ID)."
@@ -364,7 +443,12 @@ jobs:
           set +e
           [ -n "${SIGNING_KEYCHAIN:-}" ] && security delete-keychain "$SIGNING_KEYCHAIN" 2>/dev/null || true
           [ -n "${ASC_API_KEY_PATH:-}" ] && rm -f "$ASC_API_KEY_PATH" || true
-          rm -f "$RUNNER_TEMP/ios-distribution.p12" "$RUNNER_TEMP/Fabushi.mobileprovision" "$RUNNER_TEMP/FabushiBroadcastUpload.mobileprovision" || true
+          rm -f \
+            "$RUNNER_TEMP/ios-distribution.p12" \
+            "$RUNNER_TEMP/ios-distribution-rewrap.pem" \
+            "$RUNNER_TEMP/ios-distribution-rewrap.p12" \
+            "$RUNNER_TEMP/Fabushi.mobileprovision" \
+            "$RUNNER_TEMP/FabushiBroadcastUpload.mobileprovision" || true
 
       - name: Upload delivery evidence
         if: always()

@@ -852,7 +852,7 @@ jobs:
               f"skipped={skipped} expectedFailures={expected_failures}"
           )
           assert (
-              passed >= 1050 and failed == 0 and skipped == 0 and expected_failures == 0
+              passed >= 1100 and failed == 0 and skipped == 0 and expected_failures == 0
           ), f"Unexpected XCTest summary: {summary}"
           PY
 

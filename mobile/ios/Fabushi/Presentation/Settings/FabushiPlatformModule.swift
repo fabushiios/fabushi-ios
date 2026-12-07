@@ -134,4 +134,56 @@ public final class FabushiPlatformModule: PlatformModulesProviding {
             )
         )
     }
+
+    public func makeBillingCenterView(
+        initialSection: String?,
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView {
+        AnyView(
+            FabushiBillingCenterView(
+                initialSection: initialSection,
+                coordinator: coordinator,
+                router: router
+            )
+        )
+    }
+
+    public func makeConnectProviderSheet(
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView {
+        AnyView(
+            FabushiConnectProviderSheet(
+                coordinator: coordinator,
+                router: router
+            )
+        )
+    }
+
+    public func makeUsageRingsWidget(
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView {
+        AnyView(
+            FabushiUsageRingsWidget(
+                coordinator: coordinator,
+                router: router
+            )
+        )
+    }
+
+    public func makeOfflineFappStoreView(
+        appId: String?,
+        coordinator: FabushiCoordinator,
+        router: ShellNavigationRouter
+    ) -> AnyView {
+        AnyView(
+            FabushiOfflineFappStoreView(
+                appId: appId,
+                coordinator: coordinator,
+                router: router
+            )
+        )
+    }
 }

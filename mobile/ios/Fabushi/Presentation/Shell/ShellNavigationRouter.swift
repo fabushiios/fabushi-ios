@@ -170,6 +170,36 @@ public enum ShellDeepLinkParser: Sendable {
             let section = remainingSegments.first ?? queryMap["section"]
             return .route(.settings(section: section))
 
+        case "workflow", "workflows":
+            let workflowId = remainingSegments.first
+                ?? queryMap["workflowId"]
+                ?? queryMap["workflow_id"]
+                ?? queryMap["id"]
+            return .route(.workflows(workflowId: workflowId))
+
+        case "community", "feed":
+            let tab = remainingSegments.first ?? queryMap["tab"]
+            let postId = (remainingSegments.count > 1 ? remainingSegments[1] : nil)
+                ?? queryMap["postId"]
+                ?? queryMap["post_id"]
+            return .route(.community(tab: tab, postId: postId))
+
+        case "hub", "content-hub", "contenthub", "catalog", "creations":
+            let category = primarySegment == "creations"
+                ? "creations"
+                : (remainingSegments.first ?? queryMap["category"] ?? queryMap["section"])
+            let itemId = (remainingSegments.count > 1 ? remainingSegments[1] : nil)
+                ?? queryMap["itemId"]
+                ?? queryMap["item_id"]
+                ?? queryMap["id"]
+            return .route(.contentHub(category: category, itemId: itemId))
+
+        case "billing", "subscription", "plans", "usage":
+            let section = primarySegment == "usage"
+                ? "usage"
+                : (remainingSegments.first ?? queryMap["section"])
+            return .route(.billing(section: section))
+
         case "auth":
             let action = remainingSegments.first ?? "callback"
             return .authCallback(action: action, queryItems: queryMap)
@@ -231,6 +261,52 @@ public final class ShellNavigationRouter {
         }
     }
     public var presentedBrowserURL: String?
+
+    public var isWorkflowsPresented: Bool = false {
+        didSet {
+            if isWorkflowsPresented {
+                toastController.clearAllChatScopedToasts()
+            }
+        }
+    }
+    public var presentedWorkflowId: String?
+
+    public var isCommunityPresented: Bool = false {
+        didSet {
+            if isCommunityPresented {
+                toastController.clearAllChatScopedToasts()
+            }
+        }
+    }
+    public var presentedCommunityTab: String?
+    public var presentedCommunityPostId: String?
+
+    public var isContentHubPresented: Bool = false {
+        didSet {
+            if isContentHubPresented {
+                toastController.clearAllChatScopedToasts()
+            }
+        }
+    }
+    public var presentedContentHubCategory: String?
+    public var presentedContentHubItemId: String?
+
+    public var isBillingPresented: Bool = false {
+        didSet {
+            if isBillingPresented {
+                toastController.clearAllChatScopedToasts()
+            }
+        }
+    }
+    public var presentedBillingSection: String?
+
+    public var isSecondarySurfacePresented: Bool {
+        isBrowserPresented
+            || isWorkflowsPresented
+            || isCommunityPresented
+            || isContentHubPresented
+            || isBillingPresented
+    }
 
     /// Runtime passcode lock policy and lock state (initialized from `launchConfiguration.requirePasscode`,
     /// writable by M2b Security when user enables/disables passcode at runtime).
@@ -310,7 +386,7 @@ public final class ShellNavigationRouter {
             clearModalSheetFlags()
             dismissInspector()
             switch activeRoute {
-            case .calls, .miniApp, .browser:
+            case .calls, .miniApp, .browser, .workflows, .community, .contentHub, .billing:
                 restoreLastWorkspaceRouteKeepingActiveTab(coordinator: coordinator)
             default:
                 break
@@ -356,11 +432,13 @@ public final class ShellNavigationRouter {
     }
 
     /// Dismisses active modal sheets and restores `activeRoute` & `coordinator.activeRoute`
-    /// back to `lastWorkspaceRoute` whenever dismissing `.calls`, `.miniApp`, or compact `.browser`.
+    /// back to `lastWorkspaceRoute` whenever dismissing `.calls`, `.miniApp`, compact `.browser`,
+    /// or compact v2.7.1 secondary surfaces (`.workflows`, `.community`, `.contentHub`, `.billing`).
     public func dismissActiveModalSheet(
         coordinator: FabushiCoordinator,
         dismissCompactInspector: Bool = false,
-        dismissCompactBrowser: Bool = false
+        dismissCompactBrowser: Bool = false,
+        dismissCompactSecondarySurface: Bool = false
     ) {
         let hadAccountSwitcher = isAccountSwitcherPresented
         isAccountSwitcherPresented = false
@@ -378,9 +456,18 @@ public final class ShellNavigationRouter {
                 coordinator.activeRoute = restored
             }
             applyTabAndModalState(for: restored)
-        case .browser where dismissCompactBrowser || !hadAccountSwitcher:
+        case .browser where dismissCompactBrowser || dismissCompactSecondarySurface || !hadAccountSwitcher:
             isBrowserPresented = false
             presentedBrowserURL = nil
+            let restored = lastWorkspaceRoute
+            activeRoute = restored
+            if coordinator.activeRoute != restored {
+                coordinator.activeRoute = restored
+            }
+            applyTabAndModalState(for: restored)
+        case .workflows, .community, .contentHub, .billing
+            where dismissCompactSecondarySurface || !hadAccountSwitcher:
+            clearSecondarySurfaceFlags()
             let restored = lastWorkspaceRoute
             activeRoute = restored
             if coordinator.activeRoute != restored {
@@ -478,7 +565,7 @@ public final class ShellNavigationRouter {
 
     /// Returns true whenever a blocking modal overlay or lock screen obscures the chat stage
     /// (passcode lock, primary/add-account onboarding hold, account switcher, calls sheet,
-    /// mini app sheet, compact browser sheet, or compact iPhone inspector sheet).
+    /// mini app sheet, compact secondary surface sheet, or compact iPhone inspector sheet).
     public func hasBlockingOverlay(isCompact: Bool) -> Bool {
         if isPasscodeLocked || isHoldingPrimaryAuthGate || isHoldingAddAccountGate {
             return true
@@ -486,7 +573,7 @@ public final class ShellNavigationRouter {
         if isAccountSwitcherPresented || isCallsSheetPresented || presentedMiniAppId != nil {
             return true
         }
-        if isCompact && (isInspectorPresented || isBrowserPresented) {
+        if isCompact && (isInspectorPresented || isSecondarySurfacePresented) {
             return true
         }
         return false
@@ -680,8 +767,7 @@ public final class ShellNavigationRouter {
         }
         isCallsSheetPresented = false
         presentedMiniAppId = nil
-        isBrowserPresented = false
-        presentedBrowserURL = nil
+        clearSecondarySurfaceFlags()
         activeMiniAppPip = nil
         activeCallPip = nil
         activeRemoteControlStatus = nil
@@ -714,11 +800,25 @@ public final class ShellNavigationRouter {
         toastController.clearToasts(forChatId: old)
     }
 
+    private func clearSecondarySurfaceFlags() {
+        isBrowserPresented = false
+        presentedBrowserURL = nil
+        isWorkflowsPresented = false
+        presentedWorkflowId = nil
+        isCommunityPresented = false
+        presentedCommunityTab = nil
+        presentedCommunityPostId = nil
+        isContentHubPresented = false
+        presentedContentHubCategory = nil
+        presentedContentHubItemId = nil
+        isBillingPresented = false
+        presentedBillingSection = nil
+    }
+
     private func clearModalSheetFlags() {
         isCallsSheetPresented = false
         presentedMiniAppId = nil
-        isBrowserPresented = false
-        presentedBrowserURL = nil
+        clearSecondarySurfaceFlags()
         isAccountSwitcherPresented = false
     }
 
@@ -760,26 +860,40 @@ public final class ShellNavigationRouter {
             clearModalSheetFlags()
             dismissInspector()
         case .calls:
-            isAccountSwitcherPresented = false
+            clearModalSheetFlags()
             dismissInspector()
             isCallsSheetPresented = true
-            presentedMiniAppId = nil
-            isBrowserPresented = false
-            presentedBrowserURL = nil
         case .miniApp(let id):
-            isAccountSwitcherPresented = false
+            clearModalSheetFlags()
             dismissInspector()
             presentedMiniAppId = id ?? "catalog"
-            isCallsSheetPresented = false
-            isBrowserPresented = false
-            presentedBrowserURL = nil
         case .browser(let url):
-            isAccountSwitcherPresented = false
+            clearModalSheetFlags()
             dismissInspector()
-            isCallsSheetPresented = false
-            presentedMiniAppId = nil
             isBrowserPresented = true
             presentedBrowserURL = url
+        case .workflows(let workflowId):
+            clearModalSheetFlags()
+            dismissInspector()
+            isWorkflowsPresented = true
+            presentedWorkflowId = workflowId
+        case .community(let tab, let postId):
+            clearModalSheetFlags()
+            dismissInspector()
+            isCommunityPresented = true
+            presentedCommunityTab = tab
+            presentedCommunityPostId = postId
+        case .contentHub(let category, let itemId):
+            clearModalSheetFlags()
+            dismissInspector()
+            isContentHubPresented = true
+            presentedContentHubCategory = category
+            presentedContentHubItemId = itemId
+        case .billing(let section):
+            clearModalSheetFlags()
+            dismissInspector()
+            isBillingPresented = true
+            presentedBillingSection = section
         }
     }
 }
