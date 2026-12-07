@@ -213,19 +213,28 @@ final class FabushiV271IMPolishTests: XCTestCase, @unchecked Sendable {
 
         // 3. Loopback uploadAndSendAttachment forwards Document caption over real Rust host
         let capturedSendBodies = OSAllocatedUnfairLock<[String]>(initialState: [])
+        let uploadCompleteJSON = #"{"file_id":"srv_doc_9","sha256":"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","size_bytes":16,"mime_type":"application/pdf","filename":"notes.pdf"}"#
         let harness = try await makeHarness { req in
-            switch (req.method, req.path) {
-            case ("POST", "/api/v1/media/upload"):
-                return .json(200, #"{"file_id":"srv_doc_9","size_bytes":16,"mime_type":"application/pdf"}"#)
-            case ("POST", "/api/v1/messages/send"):
+            if req.method == "POST" && req.path == "/api/v1/media/upload" {
+                return .json(200, uploadCompleteJSON)
+            }
+            if req.method == "POST" && req.path == "/api/v1/media/upload/init" {
+                return .json(200, #"{"upload_id":"up_doc_9","chunk_size":1048576}"#)
+            }
+            if req.method == "PUT" && req.path.hasPrefix("/api/v1/media/upload/") && req.path.contains("/part/") {
+                return .json(200, #"{"ok":true}"#)
+            }
+            if req.method == "POST" && req.path.hasPrefix("/api/v1/media/upload/") && req.path.hasSuffix("/complete") {
+                return .json(200, uploadCompleteJSON)
+            }
+            if req.method == "POST" && req.path == "/api/v1/messages/send" {
                 capturedSendBodies.withLock { $0.append(req.bodyString) }
                 return .json(
                     200,
-                    #"{"message_id":5001,"pts":10,"duplicate":false,"date_ms":1730000000000,"sender_id":1001,"chat_id":808,"text":"Attached PDF caption","status":"sent"}"#
+                    #"{"message_id":5001,"id":5001,"pts":10,"pts_count":1,"duplicate":false,"date_ms":1730000000000,"date":"2026-12-06T12:00:00Z","sender_id":1001,"chat_id":808,"text":"Attached PDF caption","status":"sent"}"#
                 )
-            default:
-                return .json(404, #"{"error":"not_found"}"#)
             }
+            return .json(404, #"{"error":"not_found"}"#)
         }
 
         do {
@@ -248,8 +257,9 @@ final class FabushiV271IMPolishTests: XCTestCase, @unchecked Sendable {
             XCTAssertEqual(resp?.messageId, 5001)
             let bodies = capturedSendBodies.withLock { $0 }
             XCTAssertEqual(bodies.count, 1)
-            XCTAssertTrue(bodies[0].contains("Attached PDF caption"))
-            XCTAssertTrue(bodies[0].contains("\"caption\""))
+            let firstBody = try XCTUnwrap(bodies.first)
+            XCTAssertTrue(firstBody.contains("Attached PDF caption"))
+            XCTAssertTrue(firstBody.contains("\"caption\""))
             await harness.tearDown()
         } catch {
             await harness.tearDown()
