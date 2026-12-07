@@ -1757,7 +1757,7 @@ public struct FabushiStreamingBotDraftBubbleView: View {
                 HStack(alignment: .lastTextBaseline, spacing: 2) {
                     Text(FabushiMessageCardView.attributedFormattedText(textToRender, entities: []))
                         .fabushiFont(.body)
-                        .foregroundStyle(theme.bubbleIncomingText)
+                        .foregroundStyle(theme.textPrimary)
                         .textSelection(.enabled)
 
                     if !reduceMotion {
