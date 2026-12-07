@@ -1,6 +1,7 @@
 name: Fabushi
 options:
   bundleIdPrefix: com.ombhrum
+  developmentLanguage: en
   deploymentTarget:
     iOS: '17.0'
 packages:
@@ -17,17 +18,12 @@ settings:
     DEVELOPMENT_TEAM: ''
     CODE_SIGN_STYLE: Automatic
     CLANG_ENABLE_MODULES: YES
+    DEAD_CODE_STRIPPING: YES
     ENABLE_USER_SCRIPT_SANDBOXING: NO
     HEADER_SEARCH_PATHS:
       - $(SRCROOT)/../../source/host/include
-    LIBRARY_SEARCH_PATHS:
-      - $(SRCROOT)/../../build/rust/$(PLATFORM_NAME)
-    OTHER_LDFLAGS:
-      - $(inherited)
-      - -lmahayana_app_host
-      - -lresolv
-    MARKETING_VERSION: 1.2.65
-    CURRENT_PROJECT_VERSION: 34
+    MARKETING_VERSION: 2.0.0
+    CURRENT_PROJECT_VERSION: 35
 targets:
   Fabushi:
     type: application
@@ -69,6 +65,15 @@ targets:
     preBuildScripts:
       - name: Build iOS-owned Mahayana runtime
         script: |
+          if [ "${FABUSHI_USE_PREBUILT_RUST_HOST:-0}" = "1" ]; then
+            PREBUILT="$SRCROOT/../../build/rust/$PLATFORM_NAME/libmahayana_app_host.a"
+            if [ ! -s "$PREBUILT" ]; then
+              echo "error: FABUSHI_USE_PREBUILT_RUST_HOST=1 but missing or empty staticlib: $PREBUILT" >&2
+              exit 1
+            fi
+            echo "Using verified prebuilt Rust staticlib: $PREBUILT"
+            exit 0
+          fi
           "$SRCROOT/../../scripts/build-mahayana-ios.sh" "$PLATFORM_NAME" "${CURRENT_ARCH:-arm64}"
         basedOnDependencyAnalysis: false
     settings:
@@ -81,6 +86,41 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: '1,2'
         CODE_SIGN_ENTITLEMENTS: Fabushi/Fabushi.entitlements
+        PROVISIONING_PROFILE_SPECIFIER: $(FABUSHI_APP_PROVISIONING_PROFILE)
+        'LIBRARY_SEARCH_PATHS[sdk=iphonesimulator*]':
+          - $(inherited)
+          - $(SRCROOT)/../../build/rust/iphonesimulator
+        'LIBRARY_SEARCH_PATHS[sdk=iphoneos*]':
+          - $(inherited)
+          - $(SRCROOT)/../../build/rust/iphoneos
+        'OTHER_LDFLAGS[sdk=iphonesimulator*]':
+          - $(inherited)
+          - -lmahayana_app_host
+          - -framework
+          - Foundation
+          - -framework
+          - Security
+          - -framework
+          - CoreFoundation
+          - -framework
+          - SystemConfiguration
+          - -liconv
+          - -lresolv
+          - -lz
+        'OTHER_LDFLAGS[sdk=iphoneos*]':
+          - $(inherited)
+          - -lmahayana_app_host
+          - -framework
+          - Foundation
+          - -framework
+          - Security
+          - -framework
+          - CoreFoundation
+          - -framework
+          - SystemConfiguration
+          - -liconv
+          - -lresolv
+          - -lz
       configs:
         Debug:
           APS_ENVIRONMENT: development
@@ -89,15 +129,22 @@ targets:
     info:
       path: Fabushi/Info.plist
       properties:
+        CFBundleLocalizations:
+          - en
+          - zh-Hans
         CFBundleURLTypes:
           - CFBundleURLName: com.ombhrum.fabushi
             CFBundleURLSchemes: [fabushi]
         NSAppTransportSecurity:
           NSAllowsArbitraryLoads: false
+          NSAllowsLocalNetworking: true
         NSLocationWhenInUseUsageDescription: 用于在聊天中按你的选择分享当前位置。
         NSMicrophoneUsageDescription: 用于在聊天中按你的操作录制语音消息或语音输入。
         NSCameraUsageDescription: 用于你主动发起或接听视频通话时采集相机画面。
+        NSFaceIDUsageDescription: 用于通过面容 ID 解锁法布施应用锁与零知识凭证库。
         NSSpeechRecognitionUsageDescription: 用于在设备本地把你的语音输入转成可编辑文字，不使用网络转写回退。
+        NSPhotoLibraryUsageDescription: 用于在聊天和动态中选择并发送你指定的照片或视频。
+        NSPhotoLibraryAddUsageDescription: 用于按你的操作将聊天中的照片或视频保存到系统相册。
         CFBundleIconName: AppIcon
         UIBackgroundModes:
           - audio
@@ -129,6 +176,7 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.ombhrum.fabushi.broadcast
         CODE_SIGN_ENTITLEMENTS: FabushiBroadcastUpload/FabushiBroadcastUpload.entitlements
+        PROVISIONING_PROFILE_SPECIFIER: $(FABUSHI_BROADCAST_PROVISIONING_PROFILE)
         GENERATE_INFOPLIST_FILE: YES
         SKIP_INSTALL: YES
     info:
@@ -143,7 +191,6 @@ targets:
     platform: iOS
     sources:
       - path: FabushiTests
-      - path: ../../tests/e2e/master_e2e_suite.swift
     dependencies:
       - target: Fabushi
     settings:

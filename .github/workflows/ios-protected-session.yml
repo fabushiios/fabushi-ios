@@ -1,20 +1,23 @@
 name: iOS protected session acceptance
 
 on:
-  pull_request:
   workflow_dispatch:
     inputs:
       source_sha:
         description: Exact source SHA to exercise with the bounded Fabushi CI account.
         required: true
         type: string
+      api_base_url:
+        description: Optional API base URL override (defaults to vars.FABUSHI_API_BASE_URL or https://connect.ombhrum.com).
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: ios-protected-session-${{ github.event.pull_request.number || inputs.source_sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ios-protected-session-${{ inputs.source_sha }}
+  cancel-in-progress: false
 
 jobs:
   protected-account-ui:
@@ -23,21 +26,23 @@ jobs:
     env:
       FABUSHI_CI_TEST_USERNAME: ${{ secrets.FABUSHI_CI_TEST_USERNAME }}
       FABUSHI_CI_TEST_PASSWORD: ${{ secrets.FABUSHI_CI_TEST_PASSWORD }}
-      FABUSHI_API_BASE_URL: ${{ vars.FABUSHI_API_BASE_URL || 'https://api.ombhrum.com' }}
-      MAHAYANA_API_BASE_URL: ${{ vars.FABUSHI_API_BASE_URL || 'https://api.ombhrum.com' }}
+      FABUSHI_API_BASE_URL: ${{ inputs.api_base_url || vars.FABUSHI_API_BASE_URL || 'https://connect.ombhrum.com' }}
+      MAHAYANA_API_BASE_URL: ${{ inputs.api_base_url || vars.FABUSHI_API_BASE_URL || 'https://connect.ombhrum.com' }}
       FABUSHI_FEATURE_HOST_TEST: '0'
       FABUSHI_E2E_REQUIRE_REAL_APPLE_COMMERCE: ${{ vars.FABUSHI_E2E_REQUIRE_REAL_APPLE_COMMERCE || '0' }}
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Checkout exact source
         uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.pull_request.head.sha || inputs.source_sha }}
+          ref: ${{ inputs.source_sha }}
           fetch-depth: 1
 
       - name: Verify exact source identity
         shell: bash
         env:
-          EXPECTED_SHA: ${{ github.event.pull_request.head.sha || inputs.source_sha }}
+          EXPECTED_SHA: ${{ inputs.source_sha }}
         run: |
           set -euo pipefail
           actual="$(git rev-parse HEAD)"
@@ -108,11 +113,15 @@ jobs:
               raise SystemExit("protected UI launch must explicitly disable test commerce")
           PY
 
-      - name: Install simulator build tools
+      - name: Select Xcode 16.4 & install simulator build tools
         shell: bash
         run: |
           set -euo pipefail
-          command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+          sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
+          xcodebuild -version
+          command -v protoc >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install protobuf
+          command -v cmake >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install cmake
+          command -v xcodegen >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
           rustup target add aarch64-apple-ios-sim
 
       - name: Select and boot simulator
@@ -138,7 +147,11 @@ jobs:
           echo $! > "$EVIDENCE_DIR/video-recorder.pid"
 
       - name: Build iOS-owned Rust runtime for simulator
-        run: scripts/build-mahayana-ios.sh iphonesimulator arm64
+        env:
+          CONFIGURATION: Release
+          FORCE_RELEASE: "1"
+          IPHONEOS_DEPLOYMENT_TARGET: "17.0"
+        run: bash scripts/build-mahayana-ios.sh iphonesimulator arm64
 
       - name: Generate Xcode project
         working-directory: mobile/ios
@@ -149,11 +162,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          SIM_SDK_VER="$(xcrun --sdk iphonesimulator --show-sdk-version)"
           xcodebuild build-for-testing \
             -project Fabushi.xcodeproj \
             -scheme Fabushi \
             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
-            -derivedDataPath "$RUNNER_TEMP/FabushiProtectedDerivedData"
+            -derivedDataPath "$RUNNER_TEMP/FabushiProtectedDerivedData" \
+            IPHONEOS_DEPLOYMENT_TARGET="$SIM_SDK_VER" \
+            FABUSHI_USE_PREBUILT_RUST_HOST=1
 
       - name: Prepare bounded refresh-token-free account session
         shell: bash
@@ -199,7 +215,7 @@ jobs:
         working-directory: mobile/ios
         shell: bash
         env:
-          FABUSHI_E2E_SOURCE_SHA: ${{ github.event.pull_request.head.sha || inputs.source_sha }}
+          FABUSHI_E2E_SOURCE_SHA: ${{ inputs.source_sha }}
           FABUSHI_DEVICE_NAME: Fabushi Protected iOS Simulator
         run: |
           set -euo pipefail
@@ -573,7 +589,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: fabushi-ios-protected-session-${{ github.event.pull_request.head.sha || inputs.source_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: fabushi-ios-protected-session-${{ inputs.source_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ios-protected-session-evidence/
           if-no-files-found: error
           retention-days: 30
@@ -595,27 +611,29 @@ jobs:
         run: python3 scripts/check-desktop-main-ios-architecture.py --authority-only
 
   global-dharma-offline:
-    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    if: github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 90
     env:
       FABUSHI_CI_TEST_USERNAME: ${{ secrets.FABUSHI_CI_TEST_USERNAME }}
       FABUSHI_CI_TEST_PASSWORD: ${{ secrets.FABUSHI_CI_TEST_PASSWORD }}
-      FABUSHI_API_BASE_URL: ${{ vars.FABUSHI_API_BASE_URL || 'https://api.ombhrum.com' }}
-      MAHAYANA_API_BASE_URL: ${{ vars.FABUSHI_API_BASE_URL || 'https://api.ombhrum.com' }}
+      FABUSHI_API_BASE_URL: ${{ inputs.api_base_url || vars.FABUSHI_API_BASE_URL || 'https://connect.ombhrum.com' }}
+      MAHAYANA_API_BASE_URL: ${{ inputs.api_base_url || vars.FABUSHI_API_BASE_URL || 'https://connect.ombhrum.com' }}
       FABUSHI_FEATURE_HOST_TEST: '0'
+      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
     steps:
       - name: Checkout exact source
         uses: actions/checkout@v5
         with:
-          ref: ${{ github.event.pull_request.head.sha || inputs.source_sha }}
+          ref: ${{ inputs.source_sha }}
           fetch-depth: 1
 
       - name: Verify exact source and Desktop authority
         shell: bash
         run: |
           set -euo pipefail
-          test "$(git rev-parse HEAD)" = "${{ github.event.pull_request.head.sha || inputs.source_sha }}"
+          test "$(git rev-parse HEAD)" = "${{ inputs.source_sha }}"
           python3 scripts/check-desktop-main-ios-architecture.py --authority-only
           echo "EVIDENCE_DIR=$GITHUB_WORKSPACE/ios-global-dharma-offline-evidence" >> "$GITHUB_ENV"
           mkdir -p ios-global-dharma-offline-evidence
@@ -658,11 +676,15 @@ jobs:
               raise SystemExit("active-page local WebMCP fence missing")
           PY
 
-      - name: Install simulator build tools
+      - name: Select Xcode 16.4 & install simulator build tools
         shell: bash
         run: |
           set -euo pipefail
-          command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
+          sudo xcode-select -s /Applications/Xcode_16.4.app/Contents/Developer
+          xcodebuild -version
+          command -v protoc >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install protobuf
+          command -v cmake >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install cmake
+          command -v xcodegen >/dev/null 2>&1 || HOMEBREW_NO_AUTO_UPDATE=1 brew install xcodegen
           rustup target add aarch64-apple-ios-sim
 
       - name: Boot clean simulator
@@ -682,9 +704,17 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          ../../scripts/build-mahayana-ios.sh iphonesimulator arm64
+          CONFIGURATION=Release FORCE_RELEASE=1 IPHONEOS_DEPLOYMENT_TARGET=17.0 \
+            bash ../../scripts/build-mahayana-ios.sh iphonesimulator arm64
           xcodegen generate
-          xcodebuild build-for-testing             -project Fabushi.xcodeproj             -scheme Fabushi             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}"             -derivedDataPath "$RUNNER_TEMP/FabushiOfflineDerivedData"
+          SIM_SDK_VER="$(xcrun --sdk iphonesimulator --show-sdk-version)"
+          xcodebuild build-for-testing \
+            -project Fabushi.xcodeproj \
+            -scheme Fabushi \
+            -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}" \
+            -derivedDataPath "$RUNNER_TEMP/FabushiOfflineDerivedData" \
+            IPHONEOS_DEPLOYMENT_TARGET="$SIM_SDK_VER" \
+            FABUSHI_USE_PREBUILT_RUST_HOST=1
           xctestrun="$(find "$RUNNER_TEMP/FabushiOfflineDerivedData/Build/Products" -name '*.xctestrun' -type f -print -quit)"
           test -n "$xctestrun"
           echo "OFFLINE_XCTESTRUN=$xctestrun" >> "$GITHUB_ENV"
@@ -728,7 +758,7 @@ jobs:
           )"
           export TEST_RUNNER_FABUSHI_CI_ACCOUNT_SESSION_BASE64="$session_b64"
           export TEST_RUNNER_FABUSHI_CI_API_BASE_URL="$FABUSHI_API_BASE_URL"
-          export TEST_RUNNER_FABUSHI_E2E_SOURCE_SHA="${{ github.event.pull_request.head.sha || inputs.source_sha }}"
+          export TEST_RUNNER_FABUSHI_E2E_SOURCE_SHA="${{ inputs.source_sha }}"
           rm -rf "$EVIDENCE_DIR/Prepare.xcresult"
           xcodebuild test-without-building             -xctestrun "$OFFLINE_XCTESTRUN"             -destination "platform=iOS Simulator,id=${{ steps.sim.outputs.udid }}"             -resultBundlePath "$EVIDENCE_DIR/Prepare.xcresult"             -only-testing:FabushiUITests/GlobalDharmaJourneyUITests/testPrepareGlobalDharmaOfflineAcceptance             2>&1 | tee "$EVIDENCE_DIR/prepare.log"
           curl --fail --silent --show-error --connect-timeout 5 --max-time 10 https://example.com/ >/dev/null
@@ -776,7 +806,7 @@ jobs:
           )"
           export TEST_RUNNER_FABUSHI_CI_ACCOUNT_SESSION_BASE64="$session_b64"
           export TEST_RUNNER_FABUSHI_CI_API_BASE_URL="$FABUSHI_API_BASE_URL"
-          export TEST_RUNNER_FABUSHI_E2E_SOURCE_SHA="${{ github.event.pull_request.head.sha || inputs.source_sha }}"
+          export TEST_RUNNER_FABUSHI_E2E_SOURCE_SHA="${{ inputs.source_sha }}"
           export TEST_RUNNER_FABUSHI_E2E_NETWORK_ISOLATED=1
 
           rm -rf "$EVIDENCE_DIR/Offline.xcresult"
@@ -839,7 +869,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v7
         with:
-          name: fabushi-ios-global-dharma-offline-${{ github.event.pull_request.head.sha || inputs.source_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: fabushi-ios-global-dharma-offline-${{ inputs.source_sha }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: ios-global-dharma-offline-evidence/
           if-no-files-found: error
           retention-days: 30

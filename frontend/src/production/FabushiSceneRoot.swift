@@ -188,10 +188,152 @@ private struct FabushiRootErrorSurface: View {
     }
 }
 
-/// Production scene adapter. Product orchestration remains in FabushiRuntime
-/// and lower layers; FabushiApp stays a thin App/Scene entry point.
+/// Production scene adapter. Routes standard launches and `FABUSHI_UI_TEST_MODE=1` launches
+/// into the canonical Apple HIG `FabushiAdaptiveShellView`, while retaining legacy
+/// `ProductionRenderer` strictly for legacy protected/smoke CI modes until M6 retirement.
 @MainActor
 private struct FabushiProductionSceneRoot: View {
+    private let launchConfiguration: FabushiLaunchConfiguration
+
+    init(launchConfiguration: FabushiLaunchConfiguration = .current) {
+        self.launchConfiguration = launchConfiguration
+    }
+
+    @ViewBuilder
+    var body: some View {
+        if launchConfiguration.shouldUseLegacyProductionRenderer {
+            FabushiLegacyProductionSceneHost()
+        } else {
+            FabushiCanonicalSceneHost(launchConfiguration: launchConfiguration)
+        }
+    }
+}
+
+/// Canonical Milestone A bootstrap registering all 5 production feature modules
+/// (M2b Auth + Security, M3 Messaging, M4 Agent Studio, M5 Platform) and binding
+/// logout/server-switch secret purgers onto the target coordinator.
+@MainActor
+internal enum FabushiCanonicalModuleBootstrap {
+    static func registerAll(
+        in registry: FabushiFeatureModuleRegistry,
+        coordinator: FabushiCoordinator,
+        passcodeController: FabushiPasscodeLockController = .shared
+    ) {
+        let securityModule = FabushiSecurityModule(passcodeController: passcodeController)
+        securityModule.installLogoutSecretsPurger(on: coordinator)
+        let agentStudioModule = FabushiAgentStudioModule()
+        agentStudioModule.installLogoutCleanup(on: coordinator)
+
+        registry.register(auth: FabushiAuthModule())
+        registry.register(security: securityModule)
+        registry.register(messaging: FabushiMessagingModule())
+        registry.register(agentStudio: agentStudioModule)
+        registry.register(platform: FabushiPlatformModule())
+    }
+}
+
+@MainActor
+private struct FabushiCanonicalSceneHost: View {
+    private let launchConfiguration: FabushiLaunchConfiguration
+    @State private var theme: FabushiTheme
+    @State private var router: ShellNavigationRouter
+    @State private var startupErrorMessage: String?
+    @State private var didPrepareStateDirectory = false
+    @Environment(\.scenePhase) private var scenePhase
+
+    init(launchConfiguration: FabushiLaunchConfiguration) {
+        self.launchConfiguration = launchConfiguration
+        let passcodeController = FabushiPasscodeLockController.shared
+        FabushiCanonicalModuleBootstrap.registerAll(
+            in: FabushiFeatureModuleRegistry.shared,
+            coordinator: FabushiCoordinator.shared,
+            passcodeController: passcodeController
+        )
+        let initialTheme = FabushiTheme()
+        initialTheme.applyLaunchConfiguration(launchConfiguration)
+        self._theme = State(initialValue: initialTheme)
+        self._router = State(
+            initialValue: ShellNavigationRouter(
+                isPasscodeLockEnabled: launchConfiguration.requirePasscode || passcodeController.isPasscodeEnabled
+            )
+        )
+    }
+
+    var body: some View {
+        FabushiAdaptiveShellView(
+            coordinator: FabushiCoordinator.shared,
+            theme: theme,
+            router: router,
+            registry: FabushiFeatureModuleRegistry.shared,
+            launchConfiguration: launchConfiguration,
+            startupErrorMessage: startupErrorMessage,
+            onRetryStartup: {
+                await startCanonicalCoordinator(prepareReset: !didPrepareStateDirectory)
+            }
+        )
+        .background(
+            FabushiUserActivityObserverView {
+                FabushiPasscodeLockController.shared.recordUserActivityIfNeeded()
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        )
+        .task {
+            await startCanonicalCoordinator(prepareReset: true)
+        }
+        .onOpenURL { url in
+            router.handleOpenURL(url, coordinator: FabushiCoordinator.shared)
+        }
+        .onContinueUserActivity(NSUserActivityTypeBrowsingWeb) { activity in
+            guard let url = activity.webpageURL else { return }
+            router.handleOpenURL(url, coordinator: FabushiCoordinator.shared)
+        }
+        .onChange(of: scenePhase) { _, phase in
+            FabushiCoordinator.shared.handleScenePhaseChange(phase)
+            FabushiPasscodeLockController.shared.handleScenePhaseChange(
+                phase,
+                router: router
+            )
+        }
+    }
+
+    private func startCanonicalCoordinator(prepareReset: Bool) async {
+        startupErrorMessage = nil
+        do {
+            if prepareReset {
+                try launchConfiguration.prepareStateDirectoryIfNeeded()
+                didPrepareStateDirectory = true
+            }
+            try await FabushiCoordinator.shared.start(
+                appDataDirectory: launchConfiguration.appDataDirectory,
+                serverURL: launchConfiguration.serverURL,
+                testMode: launchConfiguration.isUITestMode
+            )
+            await theme.loadPersistedPreferences(using: FabushiCoordinator.shared)
+            let passcodeController = FabushiPasscodeLockController.shared
+            _ = await passcodeController.syncPasscodeStatus(
+                coordinator: FabushiCoordinator.shared,
+                router: router,
+                requirePasscode: launchConfiguration.requirePasscode
+            )
+            passcodeController.startIdleMonitorIfNeeded(router: router)
+            router.handleAccountScopeChange(
+                generation: FabushiCoordinator.shared.accountScopeGeneration,
+                coordinator: FabushiCoordinator.shared
+            )
+            router.syncFromCoordinator(FabushiCoordinator.shared)
+            router.replayPendingDeepLinkIfReady(coordinator: FabushiCoordinator.shared)
+        } catch {
+            // Fail-closed: surface BOTH preflight and coordinator startup errors into FabushiStartupRetryView.
+            startupErrorMessage = error.localizedDescription
+        }
+    }
+}
+
+/// Retained legacy scene host for pre-M6 protected/smoke UITest workflows and active
+/// `AccountSessionFrontendParityTests` source verification (`\.fabushiRuntimeReloadAction`).
+@MainActor
+private struct FabushiLegacyProductionSceneHost: View {
     @State private var lifecycle = FabushiRuntimeLifecycle()
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.openURL) private var openURL
@@ -264,12 +406,18 @@ private struct FabushiProductionSceneRoot: View {
                 }
             )
             .task {
+                do {
+                    try await FabushiCoordinator.shared.start()
+                } catch {
+                    // Fail-closed coordinator startup surfaces diagnostics on FabushiCoordinator.shared.lastErrorMessage
+                }
                 await runtime.start()
             }
             .onChange(of: runtime.marketplace.loggedIn) { _, loggedIn in
                 Task { await runtime.loginStateChanged(loggedIn) }
             }
             .onChange(of: scenePhase) { _, phase in
+                FabushiCoordinator.shared.handleScenePhaseChange(phase)
                 runtime.scenePhaseChanged(phase)
             }
             .onOpenURL { url in

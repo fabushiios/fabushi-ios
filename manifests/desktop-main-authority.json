@@ -1,44 +1,146 @@
 {
-  "schemaVersion": 2,
+  "schemaVersion": 3,
   "authorityMode": "live-main",
-  "repository": "bhrumom/fabushi-desktop",
+  "authorityPinMode": "fixed-baseline",
+  "pinnedByUserDirective": "2026-12-07T01:46:00Z",
+  "repository": "bhrumom/gpui-fabushi",
+  "repositoryId": 1449467779,
+  "previousCanonicalSlug": "bhrumom/gpui-telegram",
   "branch": "main",
-  "commit": "0ecf132681845231b597ece11bc5f979a9a8f0cc",
-  "rootTreeSha": "af3eb1b18ea3b6c80aa8359623e07f473f251c5b",
-  "observedAt": "2026-10-19",
-  "previousSourceCommit": "160703057b24f6339ef2d88732c38dced8bc13aa",
+  "commit": "f4dbe5462d3236ce1b3a736b5915e49bda4c3265",
+  "rootTreeSha": "b3c4d39606b4294f813e1af5339aced359d7d4c4",
+  "releaseTag": "v2.7.1",
+  "releaseTagObjectSha": "a2c96cada113fa06ae2b6391166b66d18b72785a",
+  "releaseName": "Fabushi v2.7.1 (annotated tag a2c96cada113; latest published GitHub Release v2.7.0)",
+  "releasePublishedAt": "2026-12-07T01:42:35Z",
+  "observedAt": "2026-12-07",
+  "targetIosRepository": "fabushiios/fabushi-ios",
+  "targetIosReleaseVersion": "2.0.0",
+  "targetIosBuildNumber": 35,
+  "canonicalSpec": "docs/specs/gpui-fabushi-main-ios-parity.md",
+  "typoNote": {
+    "requestedSlug": "bhrunom/gpui-telegram",
+    "status": "http-404-verified-typo",
+    "resolvedSlug": "bhrumom/gpui-fabushi",
+    "previousCanonicalSlug": "bhrumom/gpui-telegram",
+    "reason": "GitHub user 'bhrunom' returns HTTP 404; verified 1-character typo for canonical live upstream 'bhrumom/gpui-fabushi' (renamed from 'bhrumom/gpui-telegram', repo ID 1449467779)."
+  },
+  "archivedIntermediateMirror": {
+    "repository": "bhrum/gpui-telegram",
+    "repositoryId": 1456601492,
+    "archived": true,
+    "frozenCommit": "b436dcdca2c05584dd522301a3201441fb3b4e0e",
+    "frozenRelease": "v1.3.0",
+    "authorityStatus": "historical-research-only"
+  },
+  "legacyLineage": {
+    "repository": "bhrumom/fabushi-desktop",
+    "repositoryId": 1375312893,
+    "branch": "main",
+    "commit": "78d076cb8cc7d1ec157974cb9e91df9f599f0a71",
+    "rootTreeSha": "849eddbff71592e72b3b2389ddd1372fb0320055",
+    "absorbedPathInUpstream": "inherited/",
+    "supersededSpec": "docs/specs/fabushi-desktop-main-ios-parity.md",
+    "lastInventoriedCommit": "0ecf132681845231b597ece11bc5f979a9a8f0cc",
+    "lastInventoriedRootTreeSha": "af3eb1b18ea3b6c80aa8359623e07f473f251c5b",
+    "lastInventoriedSelectedCount": 8014,
+    "lastInventoriedFullTrackedCount": 8288,
+    "authorityStatus": "superseded-legacy-lineage"
+  },
+  "vendoredCoreRoot": "source/desktop_core",
+  "vendoredCoreCrates": [
+    "gpui_telegram_core",
+    "gpui_telegram_proto",
+    "gpui_telegram_community",
+    "gpui_telegram_client",
+    "gpui_telegram_media",
+    "gpui_telegram_webrtc",
+    "gpui_telegram_agent",
+    "bot-browser",
+    "fabushi_remote_engine",
+    "fabushi_miniapp"
+  ],
+  "vendoredSharedSourceDirs": [],
+  "retainedLegacyMobileCrates": [
+    "gpui_telegram_coding",
+    "magpie_gateway"
+  ],
+  "retainedLegacySharedDirs": [
+    "gpui_telegram_common"
+  ],
+  "pendingUpstreamMobileCrates": [
+    "atproto_core",
+    "atproto_pds",
+    "atproto_relay",
+    "browser-policy",
+    "bsky_appview",
+    "bsky_feedgen",
+    "bsky_ozone",
+    "fabushi_harness",
+    "fabushi_subscription",
+    "fabushi_ui_specs",
+    "opencode_core"
+  ],
+  "excludedDesktopCrates": [
+    "fabushi_app",
+    "fabushi_cli_shim",
+    "fabushi_miniapp_wasm",
+    "fabushi_remote_daemon",
+    "gpui_telegram_cli",
+    "gpui_telegram_desktop",
+    "gpui_telegram_server",
+    "gpui_telegram_test_harness",
+    "orca_ide"
+  ],
+  "forbiddenMobileWorkspaceDeps": [
+    "gpui",
+    "khronos-egl",
+    "khronos_egl",
+    "openssl-sys",
+    "fabushi_app",
+    "fabushi_cli_shim",
+    "fabushi_miniapp_wasm",
+    "fabushi_remote_daemon",
+    "gpui_telegram_cli",
+    "gpui_telegram_desktop",
+    "gpui_telegram_server",
+    "gpui_telegram_test_harness",
+    "orca_ide"
+  ],
   "inventory": {
+    "fileLedgerMode": "legacy-predecessor-archived",
     "selectedRoots": [
-      "frontend/**",
-      "source/**"
+      "crates/**"
     ],
-    "selectedFileCount": 8014,
-    "fullTrackedCount": 8288,
+    "inheritedRoots": [
+      "inherited/**"
+    ],
+    "selectedFileCount": 3769,
+    "inheritedFileCount": 7713,
+    "fullTrackedCount": 12343,
     "gitlinkCount": 0,
-    "nonselectedCount": 274,
-    "fullTreeSha256": "ea771f1c935961a8153ace366230021902b18fb795fac99e86d9c0af314ff31f",
-    "selectedTreeSha256": "7962a2b26856d9459296d31ce05165f810ecbf9b94c4c5d030842e4887c21427",
+    "nonselectedCount": 8574,
+    "treeTruncated": false,
+    "fullTreeSha256": "bcad7852b80938f867f041e0860b8f719f3c2b585d06ef7a177f21af2e86c2cc",
+    "selectedTreeSha256": "f525bcde69fac0833ce513cccf3670870db8fe219d7a841f38f993424a61558a",
     "manifestIndex": "manifests/desktop-main-reference-index.json",
     "ledgerIndex": "docs/parity/desktop-main-index.json",
     "nonselectedRegister": "manifests/desktop-main/tracked-outside-selected.json",
-    "impactRegister": "docs/parity/desktop-main-impact.json"
+    "impactRegister": "docs/parity/desktop-main-impact.json",
+    "releaseEvidence": "docs/parity/desktop-main-release-evidence.json"
   },
   "baselineReady": false,
   "dependenciesReviewed": false,
   "completenessAccepted": false,
   "acceptanceAccepted": false,
-  "notes": "Rebased to live Desktop main 0ecf132681845231b597ece11bc5f979a9a8f0cc/af3eb1b18ea3b6c80aa8359623e07f473f251c5b; 0 selected files added and 0 selected blobs changed. All affected iOS rows remain review-fenced.",
+  "notes": "Spec-first fixed-baseline authority pin (authorityPinMode=fixed-baseline, pinnedByUserDirective=2026-12-07T01:46:00Z) locking bhrumom/gpui-fabushi@main (repo ID 1449467779, renamed from bhrumom/gpui-telegram) at Fabushi v2.7.1 commit f4dbe5462d3236ce1b3a736b5915e49bda4c3265 (annotated tag v2.7.1 object SHA a2c96cada113fa06ae2b6391166b66d18b72785a tagged 2026-12-07T01:42:35Z; latest published GitHub Release v2.7.0; rootTreeSha b3c4d39606b4294f813e1af5339aced359d7d4c4; 12343 blobs, 0 gitlinks, 3769 crates/** blobs across 30 directories = 10 vendored + 11 pendingUpstreamMobileCrates + 9 excludedDesktopCrates, plus 7713 inherited/** blobs). During Milestone A (target iOS 2.0.0 build 35), source/desktop_core retains 2 legacy mobile crates (gpui_telegram_coding, magpie_gateway) and 1 shared dir (gpui_telegram_common) pending Milestone B migration to fabushi_harness / gpui_telegram_agent and adoption of the 11 pending v2.7.1 mobile crates. Legacy bhrumom/fabushi-desktop@0ecf1326 per-file ledger chunks remain archived as historical predecessor provenance; --complete remains fail-closed blocked until fileLedgerMode == 'current-main-complete', pendingUpstreamMobileCrates is empty, retainedLegacyMobileCrates is empty, and all IOS-MAIN-AC-01..21 pass.",
   "iosVerificationRebaseline": {
-    "observedAt": "2026-10-19",
-    "preEvidenceIosHead": "5b9ee267ca4304dd53764c912aa85ffbd342b8bd",
-    "desktopCommit": "0ecf132681845231b597ece11bc5f979a9a8f0cc",
-    "desktopTree": "af3eb1b18ea3b6c80aa8359623e07f473f251c5b",
-    "predecessorWorkflowRuns": [
-      38891864016,
-      38891864278,
-      38891864120
-    ],
-    "status": "desktop-authority-drift-rebaseline-current-main-review-required",
+    "observedAt": "2026-12-07",
+    "preEvidenceIosHead": "8128951a71503a6f109ce0cb37618d022fe8e79a",
+    "desktopCommit": "f4dbe5462d3236ce1b3a736b5915e49bda4c3265",
+    "desktopTree": "b3c4d39606b4294f813e1af5339aced359d7d4c4",
+    "predecessorWorkflowRuns": [],
+    "status": "gpui-fabushi-v271-authority-rebaseline-verification-pending",
     "promotion": "none"
   }
 }
